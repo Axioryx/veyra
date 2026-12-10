@@ -1,0 +1,3 @@
+{"source":"demo-network","source_ref":"n1","group_key":"demo-case","kind":"domain","value":"Example.INVALID.","signal":"monitoring","event_at":"2026-01-01T09:00:00Z","available_at":"2026-01-01T09:02:00Z","licence":"CC0-1.0"}
+{"source":"demo-endpoint","source_ref":"e1","group_key":"demo-case","kind":"domain","value":"example.invalid","signal":"corroboration","event_at":"2026-01-01T09:20:00Z","available_at":"2026-01-01T09:25:00Z","licence":"CC0-1.0"}
+{"source":"demo-endpoint","source_ref":"e2","group_key":"demo-case","kind":"domain","value":"example.invalid","signal":"negative_control","event_at":"2026-01-01T09:10:00Z","available_at":"2026-01-02T09:00:00Z","licence":"CC0-1.0"}

@@ -1,0 +1,8 @@
+{
+  "query_status": "ok",
+  "data": [
+    {"id": "9001", "ioc": "archived.invalid", "ioc_type": "domain", "first_seen": "2026-01-01 09:00:00 UTC"},
+    {"id": "9002", "ioc": "192.0.2.25:443", "ioc_type": "ip:port", "first_seen": "2026-01-01 09:00:00 UTC"},
+    {"id": "9003", "ioc": "https://archived.invalid/", "ioc_type": "url", "first_seen": "2026-01-01 09:00:00 UTC"}
+  ]
+}

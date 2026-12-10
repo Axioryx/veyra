@@ -1,0 +1,25 @@
+name: Veyra research checks
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ['3.12', '3.14']
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - run: uv sync --locked
+      - run: uv run --locked ruff check
+      - run: uv run --locked pytest -q
+      - run: uv run --locked veyra doctor
+      - run: uv run --locked veyra benchmark run evaluation/fixtures/temporal.jsonl
+      - run: uv build

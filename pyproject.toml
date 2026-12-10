@@ -1,0 +1,35 @@
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "axioryx-veyra"
+version = "0.1.0"
+description = "Local defensive evidence replay and investigation"
+requires-python = ">=3.12"
+readme = "README.md"
+dependencies = [
+  "httpx>=0.28,<1",
+  "pefile>=2024.8.26,<2027",
+  "pydantic>=2.12,<3",
+  "typer>=0.19,<1",
+]
+
+[project.scripts]
+veyra = "veyra.cli:app"
+
+[dependency-groups]
+dev = ["pytest>=8.4,<10", "ruff>=0.12,<1"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/veyra"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+extend-select = ["I"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
