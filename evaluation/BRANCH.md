@@ -63,17 +63,17 @@ The sample plan is a one-epoch Qwen3.5-4B LoRA configuration for a GPU backend. 
 
 For a free-GPU smoke test, import [the Colab notebook](../training/veyra_branch_colab.ipynb), select an available T4 runtime, and upload a ZIP containing only `train.jsonl`, `validation.jsonl` and `manifest.json`. The notebook uses a 2,048-token limit, computes loss only on assistant answers, and exports a LoRA adapter plus run metadata. It does not require Drive mounting or a paid API. Leave the frozen holdout on your machine. When evaluating the adapter, use the same base revision, prompt format, context and quantisation settings for untuned and tuned inference; validation loss is not a holdout score.
 
-## First adapter pilot
+## Adapter pilots
 
-The first Qwen3.5-4B adapter used the `branch` corpus (32 training conversations, 8 optimizer steps). We compared it to untuned Qwen3.5-4B on identical frozen disassembly prompts and Q4_K_M base weights. These are aggregate results for 12 inputs from three benign, locally held-out program families.
+Two one-epoch QLoRA runs started from the same Qwen3.5-4B checkpoint. The `branch` run used 32 training conversations and 8 optimizer steps. The `grounded` run used 96 training conversations and 24 steps. Both used the same families, with separate validation families. We compared both adapters to untuned Qwen3.5-4B on byte-identical frozen disassembly prompts, using the same Q4_K_M base and decoding settings. These are aggregate results for 12 inputs from three benign, locally held-out program families.
 
-| Metric | Untuned | Branch-only adapter |
-| --- | ---: | ---: |
-| Correct file outcomes | 1/12 | 8/12 |
-| Correct comparison operands | 2/12 | 0/12 |
-| Correct jump directions | 7/12 | 4/12 |
-| Correct instruction citations | 5/6 builds | 6/6 builds |
-| Fully supported predictions | 1/12 | 0/12 |
-| Abstentions | 11/12 | 0/12 |
+| Metric | Untuned | Branch-only adapter | Grounded adapter |
+| --- | ---: | ---: | ---: |
+| Correct file outcomes | 1/12 | 8/12 | 6/12 |
+| Correct comparison operands | 2/12 | 0/12 | 0/12 |
+| Correct jump directions | 7/12 | 4/12 | 6/12 |
+| Correct instruction citations | 5/6 builds | 6/6 builds | 6/6 builds |
+| Fully supported predictions | 1/12 | 0/12 | 0/12 |
+| Abstentions | 11/12 | 0/12 | 0/12 |
 
-A rule that always predicts a write for the larger input gets 8/12 on this holdout. The adapter answered more often but did not beat that rule on outcomes or make more fully supported predictions. This is a training and deployment smoke test, not evidence of improved malware analysis.
+A rule that always predicts a write for the larger input scores 8/12. Neither adapter beat it or improved fully supported predictions. The grounded run got more jump directions right than the branch-only run, but correctly predicted both compiler variants for none of the six input pairs. Computed values remain the failure point. The unchanged holdout shows full disassembly, so it does not measure whether the model abstains when the helper is actually missing. The run also changed the number of examples and optimizer steps, so it cannot isolate the effect of individual corpus changes. This is a small program-understanding pilot, not evidence of improved malware analysis.
