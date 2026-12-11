@@ -45,3 +45,16 @@ uv run --locked veyra benchmark branch score data/branch-holdout/bundle.json dat
 ```
 
 Freeze records the bundle and response schema digests, challenge ID and counts, not the cases. Private preparation and scoring reject changes relative to that manifest. A freeze detects changes; it does not verify review, certify originality, enforce access control, or prevent a maintainer from making a new freeze. Keep all compiler variants from the same family together, exclude those families from training, and do not use private scores to tune prompts. Compare a tuned model against its unchanged backbone on the identical frozen prompts and report family-level results and resource use separately.
+
+## Build a supervised branch corpus
+
+On Windows x64, add GNU GDB to the same MinGW `PATH` used for capture. The builder runs only the bundled benign corpus programs. GDB reads the comparison register before `CMP` and steps the jump; the resulting marker file records the write outcome. The exported user message contains no traces or labels. Only the assistant answer contains the observed results.
+
+```sh
+uv run --locked veyra dataset build-branches data/branch-sft --holdout data/branch-holdout/bundle.json --manifest data/branch-holdout/freeze.json
+uv run --locked veyra train validate-branches data/branch-sft --config configs/branch-training.json --holdout data/branch-holdout/bundle.json --manifest data/branch-holdout/freeze.json
+```
+
+`train.jsonl` and `validation.jsonl` contain chat `messages`, with separate family, compiler variant and binary hash fields. `manifest.json` pins both split files and the holdout revision. Checks exclude public benchmark families and holdout family names, binary hashes and duplicate disassembly even when relocated. A successful build is machine-verified, not independent human review. The seed corpus is for a short training smoke test, not evidence of generalization.
+
+The sample plan is a one-epoch Qwen3.5-4B LoRA configuration for a GPU backend. Validation does not train a model or make network calls. Qwen3.5-4B is not the Qwen3-4B used in the original pilot: record an untuned Qwen3.5-4B baseline under the same inference conditions before evaluating the adapter. Keep the private holdout local and use only the training split for optimization.

@@ -19,6 +19,7 @@ _TARGET = 'x86_64-w64-mingw32'
 _REPORT_NAME = 'report.txt'
 _MARKER = b'Veyra lab report\n'
 _TIMEOUT_SECONDS = 15
+_COMPILE_TIMEOUT_SECONDS = 60
 
 _REPORT_SOURCE = r'''
 #include <stdio.h>
@@ -99,13 +100,11 @@ class _BranchFixture:
     jumps_to_write: bool
 
 
-def _branch_fixture(
-    family: str, split: Literal['dev', 'test'], mnemonic: Literal['jl', 'jbe', 'jne'],
-    threshold: int, expression: str, operand: Callable[[int], int], jumps_to_write: bool,
-    visible_input: int, targets: tuple[int, int],
-) -> _BranchFixture:
+def _branch_source(
+    mnemonic: Literal['jl', 'jbe', 'jne'], threshold: int, expression: str, jumps_to_write: bool
+) -> str:
     taken, fallthrough = (1, 0) if jumps_to_write else (0, 1)
-    source = f'''
+    return f'''
 static __attribute__((noipa)) int transform_input(int input) {{
     return {expression};
 }}
@@ -130,6 +129,14 @@ static __attribute__((noipa)) int process_input(int input) {{
     return should_report(transform_input(input)) ? write_report() : 0;
 }}
 '''
+
+
+def _branch_fixture(
+    family: str, split: Literal['dev', 'test'], mnemonic: Literal['jl', 'jbe', 'jne'],
+    threshold: int, expression: str, operand: Callable[[int], int], jumps_to_write: bool,
+    visible_input: int, targets: tuple[int, int],
+) -> _BranchFixture:
+    source = _branch_source(mnemonic, threshold, expression, jumps_to_write)
     return _BranchFixture(
         _Fixture(family, source, visible_input, targets, ('transform_input', 'should_report')),
         split, mnemonic, threshold, operand, jumps_to_write,
@@ -177,7 +184,8 @@ def _path_tool(name: str) -> Path | None:
 
 
 def _run(
-    args: list[str | Path], cwd: Path, operation: str, *, keep_stdout: bool = False
+    args: list[str | Path], cwd: Path, operation: str, *, keep_stdout: bool = False,
+    timeout: int = _TIMEOUT_SECONDS,
 ) -> bytes:
     try:
         result = subprocess.run(
@@ -188,7 +196,7 @@ def _run(
             stdout=subprocess.PIPE if keep_stdout else subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             check=True,
-            timeout=_TIMEOUT_SECONDS,
+            timeout=timeout,
         )
     except subprocess.TimeoutExpired:
         raise ValueError(f'{operation} timed out.') from None
@@ -288,14 +296,37 @@ def capture_branch() -> dict:
     return _capture(tuple(item.fixture for item in _BRANCH_FIXTURES.values()))
 
 
-def _capture(fixtures: tuple[_Fixture, ...]) -> dict:
+def _native_tools() -> tuple[Path, Path]:
     if sys.platform != 'win32' or platform.machine().lower() not in {'amd64', 'x86_64'}:
         raise ValueError('Behaviour capture requires a native Windows x64 host.')
     gcc = _path_tool('gcc.exe')
     objdump = _path_tool('objdump.exe')
     if gcc is None or objdump is None:
         raise ValueError('Behaviour capture requires MinGW GCC and GNU objdump on PATH.')
+    return gcc, objdump
 
+
+def _compile_fixture(
+    gcc: Path, objdump: Path, root: Path, fixture: _Fixture, variant: str
+) -> tuple[Path, str, str]:
+    build_id = f'{fixture.family}-{variant}'
+    case_dir = root / build_id
+    case_dir.mkdir()
+    source = case_dir / 'fixture.c'
+    binary = case_dir / 'fixture.exe'
+    source.write_text(_REPORT_SOURCE + fixture.source + _ENTRY_SOURCE, encoding='ascii')
+    _run(
+        [gcc, '-m64', '-std=c17', '-Wall', '-Wextra', '-Werror', f'-{variant.upper()}',
+         '-Wl,--no-insert-timestamp', source.name, '-o', binary.name],
+        case_dir, f'Compiling fixture {build_id}', timeout=_COMPILE_TIMEOUT_SECONDS,
+    )
+    digest = _binary_digest(binary, build_id)
+    symbols = ('main', 'process_input', *fixture.helpers, 'write_report')
+    return binary, digest, _disassemble(objdump, binary, symbols, build_id)
+
+
+def _capture(fixtures: tuple[_Fixture, ...]) -> dict:
+    gcc, objdump = _native_tools()
     cases = []
     with TemporaryDirectory(prefix='veyra-behaviour-') as directory:
         root = Path(directory)
@@ -303,20 +334,8 @@ def _capture(fixtures: tuple[_Fixture, ...]) -> dict:
         for fixture in fixtures:
             for variant in ('o0', 'o2'):
                 build_id = f'{fixture.family}-{variant}'
-                case_dir = root / build_id
-                case_dir.mkdir()
-                source = case_dir / 'fixture.c'
-                binary = case_dir / 'fixture.exe'
-                source.write_text(_REPORT_SOURCE + fixture.source + _ENTRY_SOURCE, encoding='ascii')
-                _run(
-                    [gcc, '-m64', '-std=c17', '-Wall', '-Wextra', '-Werror', f'-{variant.upper()}',
-                     '-Wl,--no-insert-timestamp', source.name, '-o', binary.name],
-                    case_dir,
-                    f'Compiling fixture {build_id}',
-                )
-                digest = _binary_digest(binary, build_id)
-                symbols = ('main', 'process_input', *fixture.helpers, 'write_report')
-                assembly = _disassemble(objdump, binary, symbols, build_id)
+                binary, digest, assembly = _compile_fixture(gcc, objdump, root, fixture, variant)
+                case_dir = binary.parent
                 visible = _observe(binary, case_dir, 'visible', fixture.visible_input)
                 for target_input in fixture.target_inputs:
                     label = f'target-{target_input}'

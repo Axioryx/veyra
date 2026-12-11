@@ -17,6 +17,7 @@ from .behaviour_bench import prepare, reveal, score, validate_capture
 from .behaviour_lab import capture, capture_branch
 from .branch_bench import Split as BranchSplit
 from .branch_bench import freeze_branch, prepare_branch, score_branch
+from .branch_corpus import build_branch_corpus, validate_branch_corpus
 from .branch_run import run_branch
 from .llm import ModelConfig
 from .program_bench import Split, export_tasks, score_program
@@ -236,6 +237,26 @@ def export_dataset(output: Path, db: Db = DEFAULT_DB):
 def validate_dataset(path: Path):
     """Validate sanitized examples and check the group split."""
     emit(dataset.validate(path))
+
+
+@datasets.command('build-branches')
+@guard
+def build_branches(
+    output: Path, holdout: Annotated[Path, typer.Option()], manifest: Annotated[Path, typer.Option()]
+):
+    """Build debugger-verified disassembly-to-branch examples from bundled benign programs."""
+    emit(build_branch_corpus(output, holdout, manifest))
+
+
+@train.command('validate-branches')
+@guard
+def validate_branches(
+    path: Path, config: Annotated[Path, typer.Option()], holdout: Annotated[Path, typer.Option()],
+    manifest: Annotated[Path, typer.Option()],
+):
+    """Validate a branch corpus against a frozen holdout without starting training."""
+    plan = read_plan(config)
+    emit({'plan': plan.model_dump(), 'corpus': validate_branch_corpus(path, holdout, manifest)})
 
 
 @train.command('validate')

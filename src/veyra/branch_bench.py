@@ -166,8 +166,7 @@ def _challenge(
     return {'challenge': _digest('veyra-branch-v2', split, prompt), **prompt}, key
 
 
-def _private_challenge(path: Path) -> tuple[dict, dict, _Freeze]:
-    bundle = _load(_PrivateBundle, path, 'private branch bundle')
+def _private_challenge(bundle: _PrivateBundle) -> tuple[dict, dict, _Freeze]:
     references = {row.id: row for row in bundle.references}
     if len(references) != len(bundle.references) or references.keys() != {
         case.id for case in bundle.capture.cases
@@ -191,7 +190,17 @@ def _private_challenge(path: Path) -> tuple[dict, dict, _Freeze]:
 
 def freeze_branch(path: Path) -> dict:
     """Pin a private bundle and its evaluation schema without exporting any tasks."""
-    return _private_challenge(path)[2].model_dump(mode='json')
+    bundle = _load(_PrivateBundle, path, 'private branch bundle')
+    return _private_challenge(bundle)[2].model_dump(mode='json')
+
+
+def _checked_private(path: Path, manifest: Path) -> tuple[_PrivateBundle, dict, dict, _Freeze]:
+    frozen = _load(_Freeze, manifest, 'branch freeze manifest')
+    bundle = _load(_PrivateBundle, path, 'private branch bundle')
+    prompt, key, current = _private_challenge(bundle)
+    if current != frozen:
+        raise ValueError('Private branch bundle or evaluation schema differs from the freeze.')
+    return bundle, prompt, key, frozen
 
 
 def _open(path: Path, split: Split, manifest: Path | None) -> tuple[dict, dict]:
@@ -201,10 +210,7 @@ def _open(path: Path, split: Split, manifest: Path | None) -> tuple[dict, dict]:
         return _challenge(_load(_Capture, path, 'branch capture'), split)
     if manifest is None:
         raise ValueError('Private branch evaluation requires a freeze manifest.')
-    frozen = _load(_Freeze, manifest, 'branch freeze manifest')
-    prompt, key, current = _private_challenge(path)
-    if current != frozen:
-        raise ValueError('Private branch bundle or evaluation schema differs from the freeze.')
+    _, prompt, key, _ = _checked_private(path, manifest)
     return prompt, key
 
 
