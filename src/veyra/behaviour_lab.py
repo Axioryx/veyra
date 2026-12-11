@@ -7,6 +7,7 @@ import re
 import stat
 import subprocess
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -86,6 +87,85 @@ static __attribute__((noipa)) int process_input(int input) {
         ('report_units',),
     ),
 )
+
+
+@dataclass(frozen=True, slots=True)
+class _BranchFixture:
+    fixture: _Fixture
+    split: Literal['dev', 'test']
+    mnemonic: str
+    threshold: int
+    operand: Callable[[int], int]
+    jumps_to_write: bool
+
+
+def _branch_fixture(
+    family: str, split: Literal['dev', 'test'], mnemonic: Literal['jl', 'jbe', 'jne'],
+    threshold: int, expression: str, operand: Callable[[int], int], jumps_to_write: bool,
+    visible_input: int, targets: tuple[int, int],
+) -> _BranchFixture:
+    taken, fallthrough = (1, 0) if jumps_to_write else (0, 1)
+    source = f'''
+static __attribute__((noipa)) int transform_input(int input) {{
+    return {expression};
+}}
+
+static __attribute__((noipa)) int should_report(int operand) {{
+    int result;
+    __asm__ volatile (
+        "cmpl ${threshold}, %[operand]\\n\\t"
+        "{mnemonic} 1f\\n\\t"
+        "movl ${fallthrough}, %[result]\\n\\t"
+        "jmp 2f\\n\\t"
+        "1: movl ${taken}, %[result]\\n\\t"
+        "2:"
+        : [result] "=r" (result)
+        : [operand] "r" (operand)
+        : "cc"
+    );
+    return result;
+}}
+
+static __attribute__((noipa)) int process_input(int input) {{
+    return should_report(transform_input(input)) ? write_report() : 0;
+}}
+'''
+    return _BranchFixture(
+        _Fixture(family, source, visible_input, targets, ('transform_input', 'should_report')),
+        split, mnemonic, threshold, operand, jumps_to_write,
+    )
+
+
+_BRANCH_FIXTURES = {
+    item.fixture.family: item for item in (
+        _branch_fixture('scaled-quota', 'dev', 'jl', 29, 'input * 3 + 2',
+                        lambda n: n * 3 + 2, False, 7, (8, 9)),
+        _branch_fixture('window-slot', 'test', 'jbe', 4, 'input & 15',
+                        lambda n: n & 15, True, 20, (21, 32)),
+        _branch_fixture('cycle-remainder', 'test', 'jne', 3, 'input % 7',
+                        lambda n: n % 7, False, 10, (17, 18)),
+    )
+}
+
+
+def public_branch_families() -> frozenset[str]:
+    return frozenset(_BRANCH_FIXTURES)
+
+
+def branch_reference(family: str, target: int) -> tuple[str, str, int, bool, str]:
+    """Reference for the authored decisive branch; actual file outcomes are captured separately."""
+    item = _BRANCH_FIXTURES.get(family)
+    if item is None or target not in item.fixture.target_inputs:
+        raise ValueError('Unrecognised branch fixture or target input.')
+    operand = item.operand(target)
+    if item.mnemonic == 'jl':
+        taken = operand < item.threshold
+    elif item.mnemonic == 'jbe':
+        taken = operand <= item.threshold  # Fixture operands are nonnegative.
+    else:
+        taken = operand != item.threshold
+    outcome = 'write' if taken == item.jumps_to_write else 'no_write'
+    return item.split, item.mnemonic, operand, taken, outcome
 
 
 def _path_tool(name: str) -> Path | None:
@@ -199,7 +279,16 @@ def _observe(binary: Path, parent: Path, label: str, input_value: int) -> dict:
 
 
 def capture() -> dict:
-    """Compile and observe only the fixed in-module fixtures; return private evidence."""
+    """Compile and observe the original behaviour fixtures."""
+    return _capture(_FIXTURES)
+
+
+def capture_branch() -> dict:
+    """Compile and observe only the bundled branch benchmark fixtures."""
+    return _capture(tuple(item.fixture for item in _BRANCH_FIXTURES.values()))
+
+
+def _capture(fixtures: tuple[_Fixture, ...]) -> dict:
     if sys.platform != 'win32' or platform.machine().lower() not in {'amd64', 'x86_64'}:
         raise ValueError('Behaviour capture requires a native Windows x64 host.')
     gcc = _path_tool('gcc.exe')
@@ -211,7 +300,7 @@ def capture() -> dict:
     with TemporaryDirectory(prefix='veyra-behaviour-') as directory:
         root = Path(directory)
         toolchain = _toolchain(gcc, objdump, root)
-        for fixture in _FIXTURES:
+        for fixture in fixtures:
             for variant in ('o0', 'o2'):
                 build_id = f'{fixture.family}-{variant}'
                 case_dir = root / build_id

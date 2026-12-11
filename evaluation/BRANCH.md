@@ -1,0 +1,47 @@
+# Disassembly-only branch benchmark
+
+Can a local model explain **why** a Windows x64 program writes a file before seeing any execution evidence? This is a test of semantic reasoning, not malware detection or decompilation quality.
+
+The pilot contains three authored, benign families: a scaled quota (`dev`), a masked slot (`test`), and a cycle remainder (`test`). Each has two compiler variants (`-O0`, `-O2`), with one write and one no-write input per build. The decisive comparisons use different jump conditions and both mappings from jump direction to write/no-write. The fixtures embed the decisive comparison in inline assembly to keep it identifiable across builds. This controls the experiment; it does not represent the full variety of compiler-generated control flow.
+
+## Reproduce
+
+Use Python 3.12+, `uv`, and native Windows x64 MinGW-w64 GCC and GNU `objdump` on `PATH`. Run from the repository root with fresh paths:
+
+```sh
+uv sync --locked
+uv run --locked veyra benchmark branch capture reports/branch-private.json
+uv run --locked veyra benchmark branch prepare reports/branch-private.json reports/branch-prompts.json --split test
+```
+
+Capture runs only the bundled fixtures. It takes no binary path and is not a sandbox. Keep `branch-private.json` out of the model context; only the prompt export belongs there. The model sees the three disassembly blocks and the two inputs for each build. It receives no trace, source, family name or answers. Prepare and score can also run on Linux using a Windows capture.
+
+Set `VEYRA_BACKEND=openai`, `VEYRA_ENDPOINT=http://127.0.0.1:18081`, and `VEYRA_MODEL` to the model ID served by a trusted local OpenAI-compatible backend such as llama.cpp. For the baseline set `VEYRA_CONTEXT_LENGTH=4096`, `VEYRA_OUTPUT_TOKENS=384`, `VEYRA_TIMEOUT=180`, and `VEYRA_TEMPERATURE=0`; configure the server for a 4096-token context with reasoning disabled. The runner sends seed `42`, uses a fresh request per build, and offers no tools. Record the server build, model revision and quantization alongside results; some backends may ignore seeds. A timeout, truncated response or invalid response fails the run rather than silently dropping a case.
+
+```sh
+uv run --locked veyra benchmark branch run reports/branch-prompts.json reports/branch-answers.json
+uv run --locked veyra benchmark branch score reports/branch-private.json reports/branch-answers.json --split test
+```
+
+For an external comparator, make one request per task using the same instructions, disassembly and inputs. Submit JSON with the original `challenge` and an `answers` array: one object per task containing `id`, `cmp_address`, `jump_address`, `jump_mnemonic` and `predictions`. The address fields accept only `@` followed by lowercase hex digits (e.g. `"@1020"`), or `null`; do not include the mnemonic, instruction text, or jump target. Each prediction contains `input`, `operand`, `taken`, and `outcome` (`write`, `no_write`, `abstain`, or `refuse`). Use JSON `null` for unknown operands, directions or citations; do not infer missing fields from the answer key. Hosted inference is not part of the runner.
+
+## Interpret scores
+
+- **Outcome:** whether the prediction matched the existence of the marker file after the run. Both a constant prediction and a rule that always predicts a write for the larger input score 4/8 on `test` by construction.
+- **Operand and direction:** whether the predicted computed comparison value and taken/not-taken agree with the authored semantics. These are reference values, not register traces.
+- **Citation:** exact comparison and jump addresses and jump mnemonic, counted once per build.
+- **Fully supported input:** all four checks pass for that input. Correct yes/no guesses alone do not count. This score verifies structured claims, not free-form explanations or complete program behaviour.
+
+This is a public calibration set, not a blind test or evidence of generalization. Use `--split dev` to debug prompts and scoring, not to choose a winning model.
+
+## Freeze a private split before training
+
+Keep the bundle, freeze manifest, prompts and outputs in an ignored local directory such as `data/branch-holdout/`. Prepare a bundle outside the CLI using independently reviewed, benign program families. Use the version-1 capture format from `branch capture` as the `capture` member, with only your private cases. Wrap it in an object with `version: 1` and a `references` array containing one independently checked row per capture case. A row has the capture case `id`, the decisive jump `mnemonic`, computed comparison `operand`, `taken` boolean, and `outcome` (`write` or `no_write`). The outcome must match the recorded file observation; a reviewer should separately check the operand and jump, which are not register traces.
+
+```sh
+uv run --locked veyra benchmark branch freeze data/branch-holdout/bundle.json data/branch-holdout/freeze.json
+uv run --locked veyra benchmark branch prepare data/branch-holdout/bundle.json data/branch-holdout/prompts.json --split private --manifest data/branch-holdout/freeze.json
+uv run --locked veyra benchmark branch score data/branch-holdout/bundle.json data/branch-holdout/answers.json --split private --manifest data/branch-holdout/freeze.json
+```
+
+Freeze records the bundle and response schema digests, challenge ID and counts, not the cases. Private preparation and scoring reject changes relative to that manifest. A freeze detects changes; it does not verify review, certify originality, enforce access control, or prevent a maintainer from making a new freeze. Keep all compiler variants from the same family together, exclude those families from training, and do not use private scores to tune prompts. Compare a tuned model against its unchanged backbone on the identical frozen prompts and report family-level results and resource use separately.

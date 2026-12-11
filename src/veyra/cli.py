@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 import shutil
@@ -13,7 +14,10 @@ from pydantic import ValidationError
 from . import dataset, evidence, investigation, reporting, storage
 from .artifacts import analyze_file
 from .behaviour_bench import prepare, reveal, score, validate_capture
-from .behaviour_lab import capture
+from .behaviour_lab import capture, capture_branch
+from .branch_bench import Split as BranchSplit
+from .branch_bench import freeze_branch, prepare_branch, score_branch
+from .branch_run import run_branch
 from .llm import ModelConfig
 from .program_bench import Split, export_tasks, score_program
 from .temporal import benchmark_file
@@ -26,7 +30,9 @@ reports = typer.Typer(no_args_is_help=True)
 datasets = typer.Typer(no_args_is_help=True)
 benchmark = typer.Typer(no_args_is_help=True)
 behaviour_bench = typer.Typer(no_args_is_help=True)
+branch_bench = typer.Typer(no_args_is_help=True)
 benchmark.add_typer(behaviour_bench, name='behaviour')
+benchmark.add_typer(branch_bench, name='branch')
 train = typer.Typer(no_args_is_help=True)
 for name, commands in [('providers', providers), ('analyze', analysis), ('reports', reports),
                        ('dataset', datasets), ('benchmark', benchmark), ('train', train)]:
@@ -303,3 +309,46 @@ def reveal_behaviour(capture_file: Path, predictions: Path, output: Path):
 def score_behaviour(capture_file: Path, revealed: Path, revisions: Path):
     """Compare pre-trace predictions and trace-cited revisions with observed outcomes."""
     emit(score(capture_file, revealed, revisions))
+
+
+@branch_bench.command('capture')
+@guard
+def capture_branches(output: Path):
+    """Build and run bundled benign branch fixtures; save private observations."""
+    _write_benchmark_json(output, validate_capture(capture_branch()))
+
+
+@branch_bench.command('freeze')
+@guard
+def freeze_branches(bundle: Path, output: Path):
+    """Pin a private branch bundle without exporting its tasks or answers."""
+    _write_benchmark_json(output, freeze_branch(bundle))
+
+
+@branch_bench.command('prepare')
+@guard
+def prepare_branches(
+    capture_file: Path, output: Path, split: Annotated[BranchSplit, typer.Option()] = 'test',
+    manifest: Annotated[Path | None, typer.Option()] = None,
+):
+    """Export branch prompts containing disassembly and inputs, never run results."""
+    _write_benchmark_json(output, prepare_branch(capture_file, split, manifest))
+
+
+@branch_bench.command('run')
+@guard
+def run_branches(prompts: Path, output: Path):
+    """Collect trace-free answers from the configured loopback model server."""
+    if output.exists():
+        raise FileExistsError(output)
+    _write_benchmark_json(output, asyncio.run(run_branch(prompts, model_config())))
+
+
+@branch_bench.command('score')
+@guard
+def score_branches(
+    capture_file: Path, predictions: Path, split: Annotated[BranchSplit, typer.Option()] = 'test',
+    manifest: Annotated[Path | None, typer.Option()] = None,
+):
+    """Score branch operands, direction, citations and outcomes independently."""
+    emit(score_branch(capture_file, predictions, split, manifest))

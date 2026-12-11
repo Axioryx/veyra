@@ -67,6 +67,8 @@ The [Veyra-Bench pilot](evaluation/PROTOCOL.md#run-the-pilot) exports prompts fo
 
 The [behaviour prediction and revision pilot](evaluation/BEHAVIOUR.md) is a separate Veyra-Bench track. It measures predictions before the target run is revealed, then checks whether revisions agree with that run and cite it. It only runs bundled benign fixtures and does not expose execution to the model.
 
+The [disassembly-only branch benchmark](evaluation/BRANCH.md) withholds every run. It measures whether a model can predict a write, compute the decisive comparison operand, and cite the instructions that justify its branch decision.
+
 ## Layout and checks
 
 - `src/veyra/`: archive normalization, SQLite state, loopback inference, static analysis, reporting, reviewed datasets and temporal scoring.
