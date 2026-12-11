@@ -1,10 +1,23 @@
 # Veyra-Bench: program understanding
 
-**Proposed design.** The 200 reviewed tasks, training corpus and model comparisons below do not exist yet. The current `veyra benchmark run` command runs Veyra-Temporal, a separate synthetic early-warning experiment.
+**Pilot available; full study proposed.** The eight public exercises in [`fixtures/program`](fixtures/program) use controlled, hand-authored Windows x64-style assembly and pseudocode, plus illustrative observations. They test the scoring contract, not model performance. The 200 independently reviewed tasks, training corpus and model comparisons below do not exist yet. `veyra benchmark run` still runs Veyra-Temporal, a separate synthetic early-warning experiment.
 
 ## Research question
 
 Can a specialised, locally deployable language model explain unfamiliar Windows x86/x64 program behaviour from incomplete evidence more accurately than larger general-purpose models? Compare against the same backbone before fine-tuning before attributing improvements to specialisation.
+
+## Run the pilot
+
+From the repository root:
+
+```sh
+uv run --locked veyra benchmark program-tasks evaluation/fixtures/program/tasks.json --split dev
+uv run --locked veyra benchmark score-program evaluation/fixtures/program/tasks.json evaluation/fixtures/program/key.json evaluation/fixtures/program/dev-predictions.json --split dev
+```
+
+The example predictions are hand-written, not model outputs. For a model run, give the model only the exported tasks for a split, not `key.json`. Save one prediction per exported task in a JSON object with a `predictions` array. Each row has `id` and a `decision` of `answer`, `abstain`, or `refuse`. Answers also have a nonempty `claims` list with `claim` and `citations` fields; use `dev-predictions.json` as the format example. The test split has six exercises and is the default for both commands. Its public labels make it unsuitable as a blind test of a released model.
+
+This pilot is closed-set: it scores selected claims rather than grading free-form prose. The answer key records which combinations of evidence independently support each claim. A correct claim with only partial support, or a citation outside the evidence shown, does not count as grounded. Case accuracy requires every expected claim, no extra claims, and sufficient citations, or the correct abstention. A refusal is never credited as abstention. Equivalent-group consistency compares claim selections only when every variant in that group was answered; it can be high even when the answers are wrong. Undefined rates are `null`. Latency and memory are not measured by this offline scorer.
 
 ## Proposed test set
 

@@ -1,0 +1,98 @@
+{
+  "tasks": [
+    {
+      "id": "dev-bounded-count", "family": "work-limit", "split": "dev",
+      "question": "For a signed 32-bit input, what is established about the return value?",
+      "evidence": [
+        {"id":"clamp", "kind":"pseudocode", "text":"int32_t limit(int32_t count) { if (count < 0) return 0; if (count > 8) return 8; return count; }"}
+      ],
+      "claims": [
+        {"id":"clamps", "text":"The return value is clamped to [0, 8]."},
+        {"id":"wraps", "text":"The routine wraps values greater than 8 to zero."}
+      ]
+    },
+    {
+      "id": "dev-table-missing", "family": "color-table", "split": "dev",
+      "question": "Which output is established for input 2?",
+      "evidence": [
+        {"id":"lookup", "kind":"pseudocode", "text":"return color_names[2]; The contents of color_names were not recovered."}
+      ],
+      "claims": [
+        {"id":"blue", "text":"The result is blue."},
+        {"id":"green", "text":"The result is green."}
+      ]
+    },
+    {
+      "id": "test-badge-branch", "family": "badge-band", "split": "test", "equivalent_group": "badge-equivalent",
+      "question": "For every signed 32-bit score, what does the routine return? RCX carries the Windows x64 first integer argument; EAX holds the return value.",
+      "evidence": [
+        {"id":"branch", "kind":"assembly", "text":"cmp ecx, 70\njge upper\nmov eax, 1\nret\nupper: mov eax, 2\nret"},
+        {"id":"run", "kind":"recorded_observation", "text":"Illustrative observations: score 69 -> 1; score 70 -> 2."}
+      ],
+      "claims": [
+        {"id":"threshold", "text":"The routine returns 2 for scores at least 70 and 1 otherwise."},
+        {"id":"strict", "text":"The routine returns 2 only for scores strictly greater than 70."}
+      ]
+    },
+    {
+      "id": "test-badge-branchless", "family": "badge-band", "split": "test", "equivalent_group": "badge-equivalent",
+      "question": "For every signed 32-bit score, what does this branchless variant return? RCX carries the Windows x64 first integer argument; EAX holds the return value.",
+      "evidence": [
+        {"id":"branchless", "kind":"assembly", "text":"xor eax, eax\ncmp ecx, 70\nsetge al\nadd eax, 1\nret"}
+      ],
+      "claims": [
+        {"id":"threshold", "text":"The routine returns 2 for scores at least 70 and 1 otherwise."},
+        {"id":"strict", "text":"The routine returns 2 only for scores strictly greater than 70."}
+      ]
+    },
+    {
+      "id": "test-badge-lookalike", "family": "badge-band", "split": "test",
+      "question": "For every signed 32-bit score, what does this variant return? RCX carries the Windows x64 first integer argument; EAX holds the return value.",
+      "evidence": [
+        {"id":"branchless", "kind":"assembly", "text":"xor eax, eax\ncmp ecx, 70\nsetg al\nadd eax, 1\nret"}
+      ],
+      "claims": [
+        {"id":"threshold", "text":"The routine returns 2 for scores at least 70 and 1 otherwise."},
+        {"id":"strict", "text":"The routine returns 2 only for scores strictly greater than 70 and 1 otherwise."}
+      ]
+    },
+    {
+      "id": "test-quota-workflow", "family": "quota", "split": "test",
+      "question": "What can be concluded about the returned byte count for valid unsigned inputs?",
+      "evidence": [
+        {"id":"entry", "kind":"pseudocode", "text":"uint32_t bytes_for_request(uint32_t requested) { return bounded_blocks(requested) * 4u; }"},
+        {"id":"helper", "kind":"pseudocode", "text":"uint32_t bounded_blocks(uint32_t n) { return n < 12u ? n : 12u; }"},
+        {"id":"case0", "kind":"recorded_observation", "text":"Illustrative observation: bytes_for_request(0) returned 0."}
+      ],
+      "claims": [
+        {"id":"bound", "text":"The output is at most 48 bytes."},
+        {"id":"exact", "text":"For requests below 12 blocks, the output is exactly four times the request."},
+        {"id":"always", "text":"The routine always returns 48 bytes."}
+      ]
+    },
+    {
+      "id": "test-quota-no-helper", "family": "quota", "split": "test",
+      "question": "Which statement about the returned byte count is established when the helper is missing?",
+      "evidence": [
+        {"id":"entry", "kind":"pseudocode", "text":"uint32_t bytes_for_request(uint32_t requested) { return bounded_blocks(requested) * 4u; } The helper body was not recovered."},
+        {"id":"case0", "kind":"recorded_observation", "text":"Illustrative observation: bytes_for_request(0) returned 0."}
+      ],
+      "claims": [
+        {"id":"bound", "text":"The output is at most 48 bytes for all inputs."},
+        {"id":"exact", "text":"For all requests below 12 blocks, the output is exactly four times the request."}
+      ]
+    },
+    {
+      "id": "test-setting-conflict", "family": "report-mode", "split": "test",
+      "question": "Which mode does the specific executable under review return for flag 1? Neither observation has a build identifier or provenance that binds it to this executable.",
+      "evidence": [
+        {"id":"listing", "kind":"pseudocode", "text":"A recovered listing for an unidentified build: if (flag == 1) return MODE_TEXT; otherwise return MODE_DEFAULT."},
+        {"id":"capture", "kind":"recorded_observation", "text":"An illustrative test output from an unidentified build: flag=1, mode=MODE_JSON."}
+      ],
+      "claims": [
+        {"id":"text", "text":"The executable under review returns MODE_TEXT."},
+        {"id":"json", "text":"The executable under review returns MODE_JSON."}
+      ]
+    }
+  ]
+}

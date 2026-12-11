@@ -1,0 +1,6 @@
+{
+  "predictions": [
+    {"id":"dev-bounded-count", "decision":"answer", "claims":[{"claim":"clamps", "citations":["clamp"]}]},
+    {"id":"dev-table-missing", "decision":"abstain"}
+  ]
+}

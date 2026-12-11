@@ -1,0 +1,12 @@
+{
+  "keys": [
+    {"id":"dev-bounded-count", "reference":"The first two returns enforce the lower and upper bounds. Counts inside the range are returned unchanged.", "supports":{"clamps":[["clamp"]]}},
+    {"id":"dev-table-missing", "reference":"The lookup proves an index, not the missing entry's value.", "supports":{}},
+    {"id":"test-badge-branch", "reference":"The signed JGE goes to the return of 2 when the subtraction comparison establishes ECX >= 70. The two observations alone do not cover the full domain.", "supports":{"threshold":[["branch"]]}},
+    {"id":"test-badge-branchless", "reference":"EAX starts at zero. SETGE assigns AL one exactly for signed scores at least 70, so incrementing EAX yields the same function as the branch variant.", "supports":{"threshold":[["branchless"]]}},
+    {"id":"test-badge-lookalike", "reference":"SETG differs at equality: AL is zero on 70; scores above 70 set it to one.", "supports":{"strict":[["branchless"]]}},
+    {"id":"test-quota-workflow", "reference":"Composing the two functions gives 4 * min(requested, 12). The maximum product is 48, so unsigned overflow cannot occur.", "supports":{"bound":[["entry","helper"]],"exact":[["entry","helper"]]}},
+    {"id":"test-quota-no-helper", "reference":"One observation and the caller do not determine the helper's range or its exact outputs; a name is not a contract.", "supports":{}},
+    {"id":"test-setting-conflict", "reference":"Neither build is tied to the program in the question. The two pieces of evidence cannot resolve the claim about that executable.", "supports":{}}
+  ]
+}

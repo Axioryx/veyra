@@ -13,6 +13,7 @@ from pydantic import ValidationError
 from . import dataset, evidence, investigation, reporting, storage
 from .artifacts import analyze_file
 from .llm import ModelConfig
+from .program_bench import Split, export_tasks, score_program
 from .temporal import benchmark_file
 from .training import read_plan
 
@@ -248,3 +249,18 @@ def run_benchmark(path: Path, format: Literal['json', 'markdown'] = 'json'):
             display = (', '.join(map(str, value)) or '—') if isinstance(value, list) else value
             lines.append(f'| {key.replace("_", " ")} | {display} |')
         typer.echo('\n'.join(lines))
+
+
+@benchmark.command('program-tasks')
+@guard
+def program_tasks(tasks: Path, split: Annotated[Split, typer.Option()] = 'test'):
+    """Print one split's program-understanding prompts, without answers."""
+    emit(export_tasks(tasks, split))
+
+
+@benchmark.command('score-program')
+@guard
+def program_score(tasks: Path, key: Path, predictions: Path,
+                  split: Annotated[Split, typer.Option()] = 'test'):
+    """Score offline behaviour claims, evidence and abstention against the answer key."""
+    emit(score_program(tasks, key, predictions, split))

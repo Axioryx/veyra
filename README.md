@@ -63,7 +63,7 @@ Export only emits CC0 evidence from analyst-reviewed cases. It strips raw indica
 
 The temporal benchmark uses independently labelled case windows. It scores a defensive rule against later endpoint corroboration, not the discovery or prediction of attack methods. Re-run it with `--format markdown` for a shareable scorecard. Do not use the synthetic fixture to make claims about a model or live defence performance.
 
-These archive exports are not a corpus for semantic binary analysis. Build and freeze Veyra-Bench before training; the existing temporal scorer remains a separate experiment.
+The [Veyra-Bench pilot](evaluation/PROTOCOL.md#run-the-pilot) exports prompts for controlled program-understanding cases and scores submitted behaviour claims, citations and abstentions offline. These public exercises validate the scorer; they are not a blind benchmark or a corpus for training. Build and freeze an independently reviewed test set before fine-tuning.
 
 ## Layout and checks
 
