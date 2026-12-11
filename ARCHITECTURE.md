@@ -2,6 +2,8 @@
 
 The workbench separates evidence import, SQLite state, static artifact parsing, loopback model inference, reporting and evaluation. It runs independently of the Axioryx website and does not require a trained Veyra checkpoint.
 
+The [program-understanding protocol](evaluation/PROTOCOL.md) defines the proposed next research phase. Its planned benchmark and verification method are independent of the current workbench and temporal scorer.
+
 ## Persistence and chronology
 
 `indicators` normalizes values; `evidence` stores immutable records indexed by source identity and case time. SQLite runs in WAL mode with foreign keys enabled. A case starts in `scoped`, holding a frozen list of records whose event **and** availability timestamps precede or equal its cutoff. It moves to `draft` and then `reviewed`; each committed transition is appended to the audit log. A model error leaves the case scoped so an operator can retry. A failed archive transaction imports nothing. Backups use the SQLite backup API rather than copying a WAL database file directly.

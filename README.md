@@ -1,6 +1,10 @@
-# Veyra Research Workbench
+# Veyra
 
-Veyra is [Axioryx’s flagship model research project](https://axioryx.github.io/veyra/) for defensive threat hunting, malware triage and reverse engineering. **This repository contains the workbench, not trained Veyra weights.** The workbench replays archived evidence, inspects authorised files without executing them, and captures analyst-reviewed investigations for evaluation and training. Its fixtures are synthetic and do not measure field performance.
+**Beyond decompilation. Towards program understanding.**
+
+Veyra is [Axioryx’s flagship research project](https://axioryx.github.io/veyra/) for semantic program understanding and evidence-grounded malware behaviour reconstruction. The goal is a specialised, open-weight model that runs locally. The initial research focuses on unfamiliar Windows x86/x64 programs, cross-function behaviour and conclusions that can be checked independently.
+
+**This repository contains a workbench, not trained Veyra weights.** It replays archived evidence, inspects authorised files without executing them, and captures analyst-reviewed investigations. Existing fixtures are synthetic and do not measure program-understanding or field performance. See the [Veyra-Bench protocol](evaluation/PROTOCOL.md) for the proposed benchmark, training targets, and roadmap.
 
 ## Install
 
@@ -58,6 +62,8 @@ Static analysis does not open network connections or execute the file. Imports a
 Export only emits CC0 evidence from analyst-reviewed cases. It strips raw indicator values, source IDs, absolute timestamps, reviewer notes and model prose. It produces a JSONL `messages` column readable by Hugging Face Datasets, plus separate group and split metadata. Treat relative event timing as potentially sensitive. Inspect the file before sharing it. `veyra train validate DATASET --config configs/training.json` checks the plan and requires both splits to contain valid, disjoint groups. This does not start training; the single-case smoke fixture is deliberately too small to satisfy that gate.
 
 The temporal benchmark uses independently labelled case windows. It scores a defensive rule against later endpoint corroboration, not the discovery or prediction of attack methods. Re-run it with `--format markdown` for a shareable scorecard. Do not use the synthetic fixture to make claims about a model or live defence performance.
+
+These archive exports are not a corpus for semantic binary analysis. Build and freeze Veyra-Bench before training; the existing temporal scorer remains a separate experiment.
 
 ## Layout and checks
 
