@@ -1,6 +1,8 @@
+import json
+
 import pytest
 
-from veyra.branch_corpus import _assembly_key, _example, _partition
+from veyra.branch_corpus import _assembly_key, _example, _grounded_rows, _partition
 
 
 def _row(family='weighted-product', digest='a' * 64, *, wrong_citation=False):
@@ -45,3 +47,38 @@ def test_corpus_rejects_relocated_holdout_code():
     relocated = '@901: shr eax,0x3\n@904: cmp eax,0x4\n@906: jbe @90c\n@908: ret'
     with pytest.raises(ValueError, match='disassembly overlaps the frozen holdout'):
         _partition(rows, set(), set(), {_assembly_key(relocated)})
+
+
+def _triplet(family, digest):
+    register = 'eax' if family == 'weighted-product' else 'ecx'
+    evidence = (
+        '@100 <process_input>:\n@100: call @110 <transform_input>\n\n'
+        f'@110 <transform_input>:\n@110: mov {register},ecx\n@112: ret\n\n'
+        f'@120 <should_report>:\n@120: cmp {register},0x4\n@122: jbe @12a'
+    )
+    observed = [{'input': value, 'helper_return': operand, 'operand': operand,
+                 'taken': taken, 'outcome': outcome}
+                for value, operand, taken, outcome in ((54, 6, False, 'no_write'),
+                                                       (32, 4, True, 'write'))]
+    citation = ('@120', '@122', 'jbe')
+    full = _example(family, digest, 'o0', 'branch-01', evidence, observed, citation)
+    return [full, *_grounded_rows(family, digest, 'o0', 1, evidence, observed, citation)]
+
+
+def test_grounded_variants_hide_only_the_helper_and_keep_visible_citations():
+    train, val = _triplet('weighted-product', 'a' * 64), _triplet('exact-grade', 'b' * 64)
+    assert _partition({'train': train, 'validation': val}, set(), set(), set(),
+                      grounded=True)['train']['rows'] == 3
+    masked_task = json.loads(train[1].messages[1].content)
+    masked_answer = json.loads(train[1].messages[2].content)
+    assert '<transform_input>: [function body unavailable]' in masked_task['disassembly']
+    assert '@110: mov' not in masked_task['disassembly']
+    assert masked_answer['jump_address'] == '@122'
+    assert masked_answer['predictions'][0] == {
+        'input': 54, 'operand': None, 'taken': None, 'outcome': 'abstain',
+    }
+    wrong = json.loads(train[2].messages[2].content)
+    wrong['predictions'][0]['helper_return'] = 4
+    train[2].messages[2].content = json.dumps(wrong)
+    with pytest.raises(ValueError, match='Intermediate values disagree'):
+        _partition({'train': train, 'validation': val}, set(), set(), set(), grounded=True)

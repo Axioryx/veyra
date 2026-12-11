@@ -57,4 +57,23 @@ uv run --locked veyra train validate-branches data/branch-sft --config configs/b
 
 `train.jsonl` and `validation.jsonl` contain chat `messages`, with separate family, compiler variant and binary hash fields. `manifest.json` pins both split files and the holdout revision. Checks exclude public benchmark families and holdout family names, binary hashes and duplicate disassembly even when relocated. A successful build is machine-verified, not independent human review. The seed corpus is for a short training smoke test, not evidence of generalization.
 
+The default `grounded` profile produces three matched examples per input pair: the original fully visible branch task, a task tracking the helper’s return value through the comparison, and a task with the helper body withheld. GDB observes the return register and comparison independently. When the helper is withheld, the target still cites the visible comparison and jump, but abstains on the outcome and leaves the computed operand and direction unknown. Use `--profile branch` to reproduce the original branch-only corpus.
+
 The sample plan is a one-epoch Qwen3.5-4B LoRA configuration for a GPU backend. Validation does not train a model or make network calls. Qwen3.5-4B is not the Qwen3-4B used in the original pilot: record an untuned Qwen3.5-4B baseline under the same inference conditions before evaluating the adapter. Keep the private holdout local and use only the training split for optimization.
+
+For a free-GPU smoke test, import [the Colab notebook](../training/veyra_branch_colab.ipynb), select an available T4 runtime, and upload a ZIP containing only `train.jsonl`, `validation.jsonl` and `manifest.json`. The notebook uses a 2,048-token limit, computes loss only on assistant answers, and exports a LoRA adapter plus run metadata. It does not require Drive mounting or a paid API. Leave the frozen holdout on your machine. When evaluating the adapter, use the same base revision, prompt format, context and quantisation settings for untuned and tuned inference; validation loss is not a holdout score.
+
+## First adapter pilot
+
+The first Qwen3.5-4B adapter used the `branch` corpus (32 training conversations, 8 optimizer steps). We compared it to untuned Qwen3.5-4B on identical frozen disassembly prompts and Q4_K_M base weights. These are aggregate results for 12 inputs from three benign, locally held-out program families.
+
+| Metric | Untuned | Branch-only adapter |
+| --- | ---: | ---: |
+| Correct file outcomes | 1/12 | 8/12 |
+| Correct comparison operands | 2/12 | 0/12 |
+| Correct jump directions | 7/12 | 4/12 |
+| Correct instruction citations | 5/6 builds | 6/6 builds |
+| Fully supported predictions | 1/12 | 0/12 |
+| Abstentions | 11/12 | 0/12 |
+
+A rule that always predicts a write for the larger input gets 8/12 on this holdout. The adapter answered more often but did not beat that rule on outcomes or make more fully supported predictions. This is a training and deployment smoke test, not evidence of improved malware analysis.
