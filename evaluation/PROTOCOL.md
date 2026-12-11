@@ -6,6 +6,8 @@
 
 Can a specialised, locally deployable language model explain unfamiliar Windows x86/x64 program behaviour from incomplete evidence more accurately than larger general-purpose models? Compare against the same backbone before fine-tuning before attributing improvements to specialisation.
 
+The [behaviour prediction and revision pilot](BEHAVIOUR.md) adds measured run outcomes to this programme. The model sees disassembly and one run, predicts a file outcome for a new input, then gets the withheld observation and can revise its finding. Initial cases are controlled Windows executables built from bundled benign source.
+
 ## Run the pilot
 
 From the repository root:

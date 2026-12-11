@@ -12,6 +12,8 @@ from pydantic import ValidationError
 
 from . import dataset, evidence, investigation, reporting, storage
 from .artifacts import analyze_file
+from .behaviour_bench import prepare, reveal, score, validate_capture
+from .behaviour_lab import capture
 from .llm import ModelConfig
 from .program_bench import Split, export_tasks, score_program
 from .temporal import benchmark_file
@@ -23,6 +25,8 @@ analysis = typer.Typer(no_args_is_help=True)
 reports = typer.Typer(no_args_is_help=True)
 datasets = typer.Typer(no_args_is_help=True)
 benchmark = typer.Typer(no_args_is_help=True)
+behaviour_bench = typer.Typer(no_args_is_help=True)
+benchmark.add_typer(behaviour_bench, name='behaviour')
 train = typer.Typer(no_args_is_help=True)
 for name, commands in [('providers', providers), ('analyze', analysis), ('reports', reports),
                        ('dataset', datasets), ('benchmark', benchmark), ('train', train)]:
@@ -264,3 +268,38 @@ def program_score(tasks: Path, key: Path, predictions: Path,
                   split: Annotated[Split, typer.Option()] = 'test'):
     """Score offline behaviour claims, evidence and abstention against the answer key."""
     emit(score_program(tasks, key, predictions, split))
+
+
+def _write_benchmark_json(path: Path, payload: dict):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open('x', encoding='utf-8', newline='\n') as file:
+        json.dump(payload, file, indent=2)
+        file.write('\n')
+
+
+@behaviour_bench.command('capture')
+@guard
+def capture_behaviour(output: Path):
+    """Build and run the bundled benign Windows fixtures; save private observations."""
+    _write_benchmark_json(output, validate_capture(capture()))
+
+
+@behaviour_bench.command('prepare')
+@guard
+def prepare_behaviour(capture_file: Path, output: Path):
+    """Export static and visible-run evidence; withhold the target outcomes."""
+    _write_benchmark_json(output, prepare(capture_file))
+
+
+@behaviour_bench.command('reveal')
+@guard
+def reveal_behaviour(capture_file: Path, predictions: Path, output: Path):
+    """Freeze submitted predictions and export the target observations for revision."""
+    _write_benchmark_json(output, reveal(capture_file, predictions))
+
+
+@behaviour_bench.command('score')
+@guard
+def score_behaviour(capture_file: Path, revealed: Path, revisions: Path):
+    """Compare pre-trace predictions and trace-cited revisions with observed outcomes."""
+    emit(score(capture_file, revealed, revisions))

@@ -4,7 +4,7 @@
 
 Veyra is [Axioryx’s flagship research project](https://axioryx.github.io/veyra/) for semantic program understanding and evidence-grounded malware behaviour reconstruction. The goal is a specialised, open-weight model that runs locally. The initial research focuses on unfamiliar Windows x86/x64 programs, cross-function behaviour and conclusions that can be checked independently.
 
-**This repository contains a workbench, not trained Veyra weights.** It replays archived evidence, inspects authorised files without executing them, and captures analyst-reviewed investigations. Existing fixtures are synthetic and do not measure program-understanding or field performance. See the [Veyra-Bench protocol](evaluation/PROTOCOL.md) for the proposed benchmark, training targets, and roadmap.
+**This repository contains a workbench, not trained Veyra weights.** It replays archived evidence, inspects authorised files without executing them, and captures analyst-reviewed investigations. The [behaviour prediction pilot](evaluation/BEHAVIOUR.md) uses compiled benign Windows programs to check whether predictions agree with withheld run observations. The [Veyra-Bench protocol](evaluation/PROTOCOL.md) describes the full research plan.
 
 ## Install
 
@@ -64,6 +64,8 @@ Export only emits CC0 evidence from analyst-reviewed cases. It strips raw indica
 The temporal benchmark uses independently labelled case windows. It scores a defensive rule against later endpoint corroboration, not the discovery or prediction of attack methods. Re-run it with `--format markdown` for a shareable scorecard. Do not use the synthetic fixture to make claims about a model or live defence performance.
 
 The [Veyra-Bench pilot](evaluation/PROTOCOL.md#run-the-pilot) exports prompts for controlled program-understanding cases and scores submitted behaviour claims, citations and abstentions offline. These public exercises validate the scorer; they are not a blind benchmark or a corpus for training. Build and freeze an independently reviewed test set before fine-tuning.
+
+The [behaviour prediction and revision pilot](evaluation/BEHAVIOUR.md) is a separate Veyra-Bench track. It measures predictions before the target run is revealed, then checks whether revisions agree with that run and cite it. It only runs bundled benign fixtures and does not expose execution to the model.
 
 ## Layout and checks
 
