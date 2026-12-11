@@ -55,7 +55,7 @@ class _Fixture:
     family: str
     source: str
     visible_input: int
-    target_input: int
+    target_inputs: tuple[int, ...]
     helpers: tuple[str, ...] = ()
 
 
@@ -68,7 +68,7 @@ static __attribute__((noipa)) int process_input(int input) {
 }
 ''',
         5,
-        10,
+        (10, 12),
     ),
     _Fixture(
         'budget',
@@ -82,7 +82,7 @@ static __attribute__((noipa)) int process_input(int input) {
 }
 ''',
         17,
-        15,
+        (15, 18),
         ('report_units',),
     ),
 )
@@ -213,8 +213,8 @@ def capture() -> dict:
         toolchain = _toolchain(gcc, objdump, root)
         for fixture in _FIXTURES:
             for variant in ('o0', 'o2'):
-                case_id = f'{fixture.family}-{variant}'
-                case_dir = root / case_id
+                build_id = f'{fixture.family}-{variant}'
+                case_dir = root / build_id
                 case_dir.mkdir()
                 source = case_dir / 'fixture.c'
                 binary = case_dir / 'fixture.exe'
@@ -223,19 +223,22 @@ def capture() -> dict:
                     [gcc, '-m64', '-std=c17', '-Wall', '-Wextra', '-Werror', f'-{variant.upper()}',
                      '-Wl,--no-insert-timestamp', source.name, '-o', binary.name],
                     case_dir,
-                    f'Compiling fixture {case_id}',
+                    f'Compiling fixture {build_id}',
                 )
-                digest = _binary_digest(binary, case_id)
+                digest = _binary_digest(binary, build_id)
                 symbols = ('main', 'process_input', *fixture.helpers, 'write_report')
-                assembly = _disassemble(objdump, binary, symbols, case_id)
-                cases.append({
-                    'id': case_id,
-                    'family': fixture.family,
-                    'variant': variant,
-                    'binary_sha256': digest,
-                    'assembly': assembly,
-                    'visible': _observe(binary, case_dir, 'visible', fixture.visible_input),
-                    'target_input': fixture.target_input,
-                    'held_out': _observe(binary, case_dir, 'held-out', fixture.target_input),
-                })
+                assembly = _disassemble(objdump, binary, symbols, build_id)
+                visible = _observe(binary, case_dir, 'visible', fixture.visible_input)
+                for target_input in fixture.target_inputs:
+                    label = f'target-{target_input}'
+                    cases.append({
+                        'id': f'{build_id}-{label}',
+                        'family': fixture.family,
+                        'variant': variant,
+                        'binary_sha256': digest,
+                        'assembly': assembly,
+                        'visible': visible,
+                        'target_input': target_input,
+                        'held_out': _observe(binary, case_dir, label, target_input),
+                    })
     return {'version': 1, 'toolchain': toolchain, 'cases': cases}

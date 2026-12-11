@@ -2,7 +2,7 @@
 
 **Research question:** Can a model predict whether a program will write a report for a new input, and correct its conclusion when shown a contradictory run?
 
-This pilot compiles two harmless C programs in two optimisation variants each with native Windows x64 MinGW-w64. The runner uses GNU `objdump` for disassembly and captures whether `report.txt` appears in a fresh directory after each successful run. A write must contain the expected marker. This is a bounded observation of one output file for one input, not a general record of all file activity or proof about untested inputs.
+This pilot compiles two harmless C programs in two optimisation variants each with native Windows x64 MinGW-w64. The runner uses GNU `objdump` for disassembly and captures whether `report.txt` appears in a fresh directory after each successful run. A write must contain the expected marker. Each build contributes two target inputs: one preserves the visible run’s outcome and one changes it. These eight tasks prevent simply copying or flipping the visible outcome from being a perfect predictor. Each observation covers one output file for one input, not all activity or all possible inputs.
 
 ## Run it
 

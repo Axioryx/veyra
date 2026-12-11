@@ -47,24 +47,27 @@ def test_capture_compiles_and_runs_both_paths_in_each_variant():
     assert 'x86_64-w64-mingw32' in captured['toolchain']
     assert 'GNU objdump' in captured['toolchain']
     cases = {case['id']: case for case in captured['cases']}
-    assert len(cases) == len(captured['cases'])
-    for family, visible, target in (
-        ('gate', {'input': 5, 'outcome': 'no_write'}, {'input': 10, 'outcome': 'write'}),
-        ('budget', {'input': 17, 'outcome': 'write'}, {'input': 15, 'outcome': 'no_write'}),
+    assert len(cases) == len(captured['cases']) == 8
+    for family, visible, outcomes in (
+        ('gate', {'input': 5, 'outcome': 'no_write'}, {10: 'write', 12: 'no_write'}),
+        ('budget', {'input': 17, 'outcome': 'write'}, {15: 'no_write', 18: 'write'}),
     ):
+        hashes = {}
         for variant in ('o0', 'o2'):
-            case = cases[f'{family}-{variant}']
-            assert case['family'] == family
-            assert case['variant'] == variant
-            assert re.fullmatch(r'[0-9a-f]{64}', case['binary_sha256'])
-            assert case['visible'] == visible
-            assert case['target_input'] == target['input']
-            assert case['held_out'] == target
-            assert all(f'<{symbol}>:' in case['assembly']
-                       for symbol in ('main', 'process_input', 'write_report'))
-            assert 'file format' not in case['assembly']
-            assert 'Disassembly of section' not in case['assembly']
-            if family == 'budget':
-                assert '<report_units>:' in case['assembly']
-                assert re.search(r'\bcall\s+[^\n]+<report_units>', case['assembly'])
-        assert cases[f'{family}-o0']['binary_sha256'] != cases[f'{family}-o2']['binary_sha256']
+            for target, outcome in outcomes.items():
+                case = cases[f'{family}-{variant}-target-{target}']
+                assert case['family'] == family
+                assert case['variant'] == variant
+                assert re.fullmatch(r'[0-9a-f]{64}', case['binary_sha256'])
+                assert hashes.setdefault(variant, case['binary_sha256']) == case['binary_sha256']
+                assert case['visible'] == visible
+                assert case['target_input'] == target
+                assert case['held_out'] == {'input': target, 'outcome': outcome}
+                assert all(f'<{symbol}>:' in case['assembly']
+                           for symbol in ('main', 'process_input', 'write_report'))
+                assert 'file format' not in case['assembly']
+                assert 'Disassembly of section' not in case['assembly']
+                if family == 'budget':
+                    assert '<report_units>:' in case['assembly']
+                    assert re.search(r'\bcall\s+[^\n]+<report_units>', case['assembly'])
+        assert hashes['o0'] != hashes['o2']
