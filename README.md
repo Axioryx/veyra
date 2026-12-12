@@ -57,6 +57,18 @@ uv run veyra backup data/backup.sqlite3
 
 Static analysis does not open network connections or execute the file. Imports are not runtime behaviour. Use an isolated workstation or VM for untrusted artifacts: parser bugs are possible. Add `--record` to persist static metadata by SHA-256 without keeping the file or its path; retrieve it with `veyra analyze show SHA256`. `veyra detect ID` emits an exact-hash YARA candidate only for a reviewed SHA-256 finding. The CLI does not claim engine validation or deploy rules.
 
+## Verify a branch path
+
+[Export branch prompts](evaluation/BRANCH.md#reproduce) from the bundled benign fixtures, then run:
+
+```sh
+uv run --locked veyra benchmark branch report reports/branch-prompts.json reports/branch-report.json --markdown reports/branch-report.md
+```
+
+The default report runs offline without a model. It cites the callee return, caller jump, and terminal instruction for each supported input, or reports what evidence is missing. Reaching `write_report` in static analysis does not prove a file was written.
+
+Add `--explain` to request a [checked explanation from a local model](evaluation/BRANCH.md#analyst-report). Model claims cannot change the deterministic findings. Keep private prompts, labels, and generated reports out of Git.
+
 ## Training and evaluation
 
 Export only emits CC0 evidence from analyst-reviewed cases. It strips raw indicator values, source IDs, absolute timestamps, reviewer notes and model prose. It produces a JSONL `messages` column readable by Hugging Face Datasets, plus separate group and split metadata. Treat relative event timing as potentially sensitive. Inspect the file before sharing it. `veyra train validate DATASET --config configs/training.json` checks the plan and requires both splits to contain valid, disjoint groups. This does not start training; the single-case smoke fixture is deliberately too small to satisfy that gate.

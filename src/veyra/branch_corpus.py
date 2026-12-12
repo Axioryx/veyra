@@ -22,7 +22,15 @@ from .behaviour_lab import (
     _toolchain,
     public_branch_families,
 )
-from .branch_bench import INSTRUCTIONS, BranchAnswer, _blocks, _checked_private, _evidence
+from .branch_bench import (
+    _MISSING_TRANSFORM,
+    INSTRUCTIONS,
+    BranchAnswer,
+    _blocks,
+    _checked_private,
+    _evidence,
+    _mask_transform,
+)
 from .evidence import read_bytes
 
 
@@ -64,7 +72,6 @@ _VALUE_INSTRUCTIONS = (
     'at the decisive CMP in should_report. Return only JSON with the task id and predictions; '
     'each prediction has input, helper_return, and operand. Do not use tools.'
 )
-_MISSING_TRANSFORM = '<transform_input>: [function body unavailable]'
 
 
 class _Message(_Row):
@@ -115,16 +122,24 @@ class _CorpusManifest(_Row):
 
 
 def _observe_branch(
-    gdb: Path, binary: Path, cwd: Path, value: int, assembly: str, mnemonic: str
+    gdb: Path, binary: Path, cwd: Path, value: int, assembly: str, mnemonic: str,
+    *, observe_report_return: bool = False,
 ) -> dict:
     blocks = _blocks(assembly)
     lines = blocks['should_report']
     caller = blocks['process_input']
     caller_base = int(caller[0].partition(' ')[0], 16)
     call_lines = [match for line in caller[1:] if (match := _INSN.fullmatch(line))]
-    after_call, = [after for call, after in pairwise(call_lines)
-                   if call[2] == 'call' and call[3].endswith('<transform_input>')]
-    return_offset = int(after_call[1], 16) - caller_base
+
+    def return_offset(symbol: str) -> int:
+        after, = (nxt for call, nxt in pairwise(call_lines)
+                  if call[2] == 'call' and call[3].endswith(f'<{symbol}>'))
+        return int(after[1], 16) - caller_base
+
+    report_probe = (
+        f'tbreak *((char *)&process_input + {return_offset("should_report")})', 'continue',
+        'printf "VEYRA_REPORT_RETURN %d\\n", (int)$eax',
+    ) if observe_report_return else ()
     base = int(lines[0].partition(' ')[0], 16)
     instructions = [match for line in lines[1:] if (match := _INSN.fullmatch(line))]
     cmp_line, jump, fallthrough = next(
@@ -143,26 +158,31 @@ def _observe_branch(
     script = cwd / 'branch.gdb'
     script.write_text('\n'.join((
         'set pagination off', 'start',
-        f'tbreak *((char *)&process_input + {return_offset})', 'continue',
+        f'tbreak *((char *)&process_input + {return_offset("transform_input")})', 'continue',
         'printf "VEYRA_HELPER %d\\n", (int)$eax',
         'set $fn = (char *)&should_report',
         f'break *($fn + {cmp_offset})', 'continue',
         f'printf "VEYRA_OPERAND %d\\n", (int)${register[1]}', 'si',
         'printf "VEYRA_BRANCH %d\\n", (int)((char *)$pc - $fn)', 'si',
-        'printf "VEYRA_NEXT %d\\n", (int)((char *)$pc - $fn)', 'continue', '',
+        'printf "VEYRA_NEXT %d\\n", (int)((char *)$pc - $fn)', *report_probe, 'continue', '',
     )), encoding='ascii')
     raw = _run([gdb, '--nx', '--nh', '--batch', '--return-child-result', '-x', script,
                 '--args', binary, str(value)], cwd, 'Observing native branch',
                keep_stdout=True, timeout=30)
-    found = re.findall(rb'(?m)^VEYRA_(HELPER|OPERAND|BRANCH|NEXT) (-?\d+)\r?$', raw)
-    if [field for field, _ in found] != [b'HELPER', b'OPERAND', b'BRANCH', b'NEXT']:
-        raise ValueError('The debugger did not observe the helper, comparison and jump.')
-    helper, operand, branch, next_pc = (int(number) for _, number in found)
+    found = re.findall(rb'(?m)^VEYRA_(HELPER|OPERAND|BRANCH|NEXT|REPORT_RETURN) (-?\d+)\r?$', raw)
+    expected = [b'HELPER', b'OPERAND', b'BRANCH', b'NEXT']
+    if observe_report_return:
+        expected.append(b'REPORT_RETURN')
+    if [field for field, _ in found] != expected:
+        raise ValueError('The debugger did not record all requested branch observations.')
+    helper, operand, branch, next_pc = (int(number) for _, number in found[:4])
     if branch != jump_offset or next_pc not in (target_offset, fallthrough_offset):
         raise ValueError('The observed program counter does not match the disassembled branch.')
-    return {'input': value, 'helper_return': helper, 'operand': operand,
-            'taken': next_pc == target_offset,
-            'outcome': _report_outcome(cwd)}
+    observed = {'input': value, 'helper_return': helper, 'operand': operand,
+                'taken': next_pc == target_offset, 'outcome': _report_outcome(cwd)}
+    if observe_report_return:
+        observed['report_return'] = int(found[4][1])
+    return observed
 
 
 def _row(family, digest, variant, ident, disassembly, predictions, answer, instructions):
@@ -182,13 +202,6 @@ def _example(family, digest, variant, ident, disassembly, predictions, citation)
                      for item in predictions],
     )
     return _row(family, digest, variant, ident, disassembly, predictions, answer, INSTRUCTIONS)
-
-
-def _mask_transform(disassembly: str) -> str:
-    caller, helper, branch = disassembly.split('\n\n')
-    if '<transform_input>:' not in helper:
-        raise ValueError('Expected a transform_input disassembly block to withhold.')
-    return f'{caller}\n\n{_MISSING_TRANSFORM}\n\n{branch}'
 
 
 def _grounded_rows(family, digest, variant, index, evidence, predictions, citation):

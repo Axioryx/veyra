@@ -101,9 +101,11 @@ class _BranchFixture:
 
 
 def _branch_source(
-    mnemonic: Literal['jl', 'jbe', 'jne'], threshold: int, expression: str, jumps_to_write: bool
+    mnemonic: Literal['jl', 'jbe', 'jne'], threshold: int, expression: str, jumps_to_write: bool,
+    *, write_on_zero: bool = False,
 ) -> str:
     taken, fallthrough = (1, 0) if jumps_to_write else (0, 1)
+    invert = '!' if write_on_zero else ''
     return f'''
 static __attribute__((noipa)) int transform_input(int input) {{
     return {expression};
@@ -126,7 +128,7 @@ static __attribute__((noipa)) int should_report(int operand) {{
 }}
 
 static __attribute__((noipa)) int process_input(int input) {{
-    return should_report(transform_input(input)) ? write_report() : 0;
+    return {invert}should_report(transform_input(input)) ? write_report() : 0;
 }}
 '''
 

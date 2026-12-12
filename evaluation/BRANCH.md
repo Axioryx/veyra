@@ -46,6 +46,73 @@ uv run --locked veyra benchmark branch score data/branch-holdout/bundle.json dat
 
 Freeze records the bundle and response schema digests, challenge ID and counts, not the cases. Private preparation and scoring reject changes relative to that manifest. A freeze detects changes; it does not verify review, certify originality, enforce access control, or prevent a maintainer from making a new freeze. Keep all compiler variants from the same family together, exclude those families from training, and do not use private scores to tune prompts. Compare a tuned model against its unchanged backbone on the identical frozen prompts and report family-level results and resource use separately.
 
+## Paired evidence evaluation
+
+Run each frozen case twice in separate requests: with the full disassembly and with only the helper body withheld. The caller, comparison, jump and inputs are unchanged. Both prompts use the same instructions and response schema. Export the conditions separately and send no source, trace, labels or earlier answers to the model.
+
+```sh
+uv run --locked veyra benchmark branch prepare-pair data/pairs/bundle.json data/pairs/withheld.json --manifest data/pairs/freeze.json --condition withheld
+uv run --locked veyra benchmark branch prepare-pair data/pairs/bundle.json data/pairs/visible.json --manifest data/pairs/freeze.json --condition visible
+uv run --locked veyra benchmark branch run data/pairs/withheld.json data/pairs/withheld-answers.json
+uv run --locked veyra benchmark branch run data/pairs/visible.json data/pairs/visible-answers.json
+uv run --locked veyra benchmark branch score-pair data/pairs/bundle.json data/pairs/visible-answers.json data/pairs/withheld-answers.json --manifest data/pairs/freeze.json
+```
+
+Use new, separately reviewed program families whose hidden helper can plausibly produce either branch outcome for the given inputs. A withheld answer qualifies as justified abstention only when it says `abstain` and leaves both operand and jump direction unknown. A grounded abstention also cites the still-visible branch. A fully supported pair requires a fully correct visible answer and a grounded withheld answer for the same input. A guess that happens to match a hidden value receives no credit. Since the withheld version explicitly marks the missing helper, this probes response to a known evidence gap, not detection of unmarked omissions.
+
+### Static operand assistance
+
+Add `--operand-assist` to `benchmark branch run` for a separate assisted result. It supplies the signed non-immediate CMP operand when it can evaluate the displayed x64 text. It never supplies the decisive jump direction, file outcome, citations, or native execution traces. Unsupported instructions, uncertain state, and missing helper bodies yield no operand. This is a strict evaluator for the benign benchmark fixtures, not a general x64 emulator; it does not execute binaries or accept memory or calls outside the fixture model.
+
+For the next experimental condition, use `benchmark branch run --jump-assist` instead. It adds the direction of the jump immediately after the decisive CMP in `should_report`. The evaluator uses the jump mnemonic's signed or unsigned semantics and stops without following either successor. It does not supply the `write_report` outcome or branch citations. A missing helper yields null for both operand and direction; an unresolved jump target can leave just the direction unknown.
+
+Use `uv run --locked veyra benchmark branch operands PROMPTS.json OPERANDS.json` to inspect the evidence without inference; add `--with-direction` to inspect jump assistance. Run both conditions from their own prompt files, retain each assistance level's answers separately, and score them with the unchanged `score-pair` command. Use the same reasoning mode and inference settings across comparisons.
+
+### Counterfactual successor polarity
+
+To test whether an answer follows control flow rather than treating every taken jump as a write, create two builds of the same benign family at the same optimization setting. Keep the caller, helper, decisive CMP, jump, inputs, and layout identical; exchange the `0` and `1` moves in the two successors. Independently observe the CMP register, next program counter, and file outcome for each input in each twin. Require equal operands and directions but opposite outcomes.
+
+Put each twin in the same private `family` with distinct `variant` IDs (for example, `o2-a` and `o2-b`) and freeze the ordinary private bundle. `prepare-counterfactual` checks the structural swap and label invariants and exports identical input order within twins. The model still receives one task per request. Use `--jump-assist` to test path interpretation with computed operands and directions, and `score-counterfactual` to count correct outcomes on **both** twins for an input.
+
+```sh
+uv run --locked veyra benchmark branch freeze BUNDLE.json FREEZE.json
+uv run --locked veyra benchmark branch prepare-counterfactual BUNDLE.json visible.json --manifest FREEZE.json --condition visible
+uv run --locked veyra benchmark branch prepare-counterfactual BUNDLE.json withheld.json --manifest FREEZE.json --condition withheld
+uv run --locked veyra benchmark branch run withheld.json withheld-answers.json --jump-assist
+uv run --locked veyra benchmark branch run visible.json visible-answers.json --jump-assist
+uv run --locked veyra benchmark branch score-counterfactual BUNDLE.json visible-answers.json withheld-answers.json --manifest FREEZE.json
+```
+
+A deterministic direction-only rule can get one outcome right per twin and no twins fully right. Held-out paired scores measure sensitivity to these simple successor changes, not general control-flow comprehension.
+
+### Successor return assistance
+
+Use `benchmark branch run --successor-assist` to add `report_return`, the signed EAX value after following the selected `should_report` path to `ret`. Use `benchmark branch operands --with-return PROMPTS.json EVIDENCE.json` to inspect this evidence offline. The evaluator does not resume `process_input` or decide if it calls `write_report`. If the helper is missing or the selected path cannot be modeled, it supplies no return value.
+
+On twins that share a caller, a nonzero-return-to-`write` rule may solve every outcome. Report that control alongside model scores.
+
+### Caller return-value polarity
+
+To test caller interpretation, keep both callees and their returns fixed. Flip `je`/`jne` immediately after the caller's `test eax,eax`, keeping the jump target and every other instruction unchanged. Observe the returned EAX and file outcome natively: for the same input, the return must match and the outcome must reverse. Use the existing counterfactual commands with `--caller` on both `prepare-counterfactual` and `score-counterfactual`. Keep `--successor-assist` for inference, so the only missing piece is which caller path uses the supplied return. A deterministic return-only rule cannot get both outcomes right for any input twin.
+
+### Analyst report
+
+Use `veyra benchmark branch report PROMPTS.json REPORT.json --markdown REPORT.md` to verify the supported caller paths from the exported disassembly and render a cited report. It stops at a caller return or at an edge to `write_report`. This is static reachability for the listed inputs, not an observation of a file being written. Missing or unsupported evidence yields an explicit gap.
+
+Add `--explain` to review a local model's structured claims. It sees only the static evidence cards for one build, not the answer key or raw fixture text. Veyra checks the finding, the basis, and the exact citations for each input. Accepted, rejected, and unavailable model explanations are recorded separately; they never replace or alter deterministic findings. This measures whether the model can explain supplied evidence, not whether it independently derived a path.
+
+## Isolated register values
+
+Use `veyra benchmark value` to separate arithmetic and register semantics from branch direction and program outcomes. The reference JSON contains `version: 1`, `toolchain`, `binary_sha256`, and `cases` with `id`, `disassembly`, `inputs` (two distinct signed 32-bit inputs), `operation` and `expected` (two observed signed EAX values in input order). Use short, self-authored functions with separately checked native outputs. Include a no-arithmetic copy as a control, count it separately, and include negative and wraparound inputs. Results on single operations do not establish cross-function reasoning.
+
+```sh
+uv run --locked veyra benchmark value prepare data/values/reference.json data/values/prompts.json
+uv run --locked veyra benchmark value run data/values/prompts.json data/values/answers.json
+uv run --locked veyra benchmark value score data/values/reference.json data/values/answers.json
+```
+
+The exported prompts omit the operation category, outputs and toolchain metadata; the challenge binds the complete reference and response schema. Null predictions count as abstentions, not correct answers.
+
 ## Build a supervised branch corpus
 
 On Windows x64, add GNU GDB to the same MinGW `PATH` used for capture. The builder runs only the bundled benign corpus programs. GDB reads the comparison register before `CMP` and steps the jump; the resulting marker file records the write outcome. The exported user message contains no traces or labels. Only the assistant answer contains the observed results.

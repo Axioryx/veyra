@@ -28,6 +28,7 @@ _INSTRUCTION = re.compile(r'^\s*([0-9a-f]+):\s+([a-z0-9]+)(?:\s+(.*))?$')
 _ADDRESS = re.compile(r'\b([0-9a-f]{8,16})(?=[:\s])', re.IGNORECASE)
 _ADDRESS_FIELD = r'^@[0-9a-f]{1,16}$'
 _SYMBOLS = ('process_input', 'transform_input', 'should_report')
+_MISSING_TRANSFORM = '<transform_input>: [function body unavailable]'
 
 
 class _Prediction(_Row):
@@ -122,6 +123,13 @@ def _evidence(assembly: str, mnemonic: str) -> tuple[str, tuple[str, str, str]]:
         '\n\n'.join('\n'.join(map(_compact, blocks[symbol])) for symbol in _SYMBOLS),
         (_compact(f'{cmp_inst[1]}:')[:-1], _compact(f'{jump[1]}:')[:-1], mnemonic),
     )
+
+
+def _mask_transform(disassembly: str) -> str:
+    caller, helper, branch = disassembly.split('\n\n')
+    if '<transform_input>:' not in helper:
+        raise ValueError('Expected a transform_input disassembly block to withhold.')
+    return f'{caller}\n\n{_MISSING_TRANSFORM}\n\n{branch}'
 
 
 def _challenge(
@@ -224,20 +232,36 @@ def score_branch(
 ) -> dict:
     """Score outcomes, operands and exact branch claims independently."""
     prompt, key = _open(path, split, manifest)
+    return _score_visible(prompt, key, predictions, split)
+
+
+def _read_answers(prompt: dict, predictions: Path) -> dict[str, BranchAnswer]:
     submission = _load(_Submission, predictions, 'branch submission')
     if submission.challenge != prompt['challenge']:
         raise ValueError('Branch submission uses the wrong challenge.')
     answers = {answer.id: answer for answer in submission.answers}
-    if answers.keys() != key.keys() or len(answers) != len(submission.answers):
+    if answers.keys() != {task['id'] for task in prompt['tasks']} or (
+        len(answers) != len(submission.answers)
+    ):
         raise ValueError('Submit exactly one answer per branch task.')
+    for task in prompt['tasks']:
+        task_id = task['id']
+        if {row.input for row in answers[task_id].predictions} != set(task['inputs']):
+            raise ValueError(f'Submit exactly one prediction for each input of {task_id}.')
+    return answers
 
+
+def _cites_branch(answer: BranchAnswer, citation: tuple[str, str, str]) -> bool:
+    return (answer.cmp_address, answer.jump_address, answer.jump_mnemonic) == citation
+
+
+def _score_visible(prompt: dict, key: dict, predictions: Path, split: Split) -> dict:
+    answers = _read_answers(prompt, predictions)
     rows = []
     for task_id, (family, variant, citation, expected) in key.items():
         answer = answers[task_id]
         by_input = {row.input: row for row in answer.predictions}
-        if by_input.keys() != expected.keys():
-            raise ValueError(f'Submit exactly one prediction for each input of {task_id}.')
-        cites_branch = (answer.cmp_address, answer.jump_address, answer.jump_mnemonic) == citation
+        cites_branch = _cites_branch(answer, citation)
         for value, (operand, taken, outcome) in expected.items():
             prediction = by_input[value]
             rows.append({
@@ -249,7 +273,7 @@ def score_branch(
                 'citation_correct': cites_branch,
             })
     return {
-        'challenge': submission.challenge,
+        'challenge': prompt['challenge'],
         'split': split,
         'families': len({row['family'] for row in rows}),
         'builds': len(key),

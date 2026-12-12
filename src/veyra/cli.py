@@ -18,11 +18,28 @@ from .behaviour_lab import capture, capture_branch
 from .branch_bench import Split as BranchSplit
 from .branch_bench import freeze_branch, prepare_branch, score_branch
 from .branch_corpus import CorpusProfile, build_branch_corpus, validate_branch_corpus
-from .branch_run import run_branch
+from .branch_counterfactual import (
+    prepare_caller_counterfactual,
+    prepare_counterfactual,
+    score_caller_counterfactual,
+    score_counterfactual,
+)
+from .branch_pairs import Condition, prepare_pair, score_pair
+from .branch_report import build_branch_report, render_branch_report
+from .branch_run import (
+    branch_jumps,
+    branch_operands,
+    branch_successors,
+    run_assisted_branch,
+    run_branch,
+    run_jump_assisted_branch,
+    run_successor_assisted_branch,
+)
 from .llm import ModelConfig
 from .program_bench import Split, export_tasks, score_program
 from .temporal import benchmark_file
 from .training import read_plan
+from .value_bench import prepare_value, run_value, score_value
 
 app = typer.Typer(no_args_is_help=True, help='Local, read-only defensive research.')
 providers = typer.Typer(no_args_is_help=True)
@@ -32,8 +49,10 @@ datasets = typer.Typer(no_args_is_help=True)
 benchmark = typer.Typer(no_args_is_help=True)
 behaviour_bench = typer.Typer(no_args_is_help=True)
 branch_bench = typer.Typer(no_args_is_help=True)
+value_bench = typer.Typer(no_args_is_help=True)
 benchmark.add_typer(behaviour_bench, name='behaviour')
 benchmark.add_typer(branch_bench, name='branch')
+benchmark.add_typer(value_bench, name='value')
 train = typer.Typer(no_args_is_help=True)
 for name, commands in [('providers', providers), ('analyze', analysis), ('reports', reports),
                        ('dataset', datasets), ('benchmark', benchmark), ('train', train)]:
@@ -359,11 +378,72 @@ def prepare_branches(
 
 @branch_bench.command('run')
 @guard
-def run_branches(prompts: Path, output: Path):
+def run_branches(
+    prompts: Path, output: Path,
+    operand_assist: Annotated[bool, typer.Option(
+        help='Supply statically computed CMP operands, never traces or outcomes.',
+    )] = False,
+    jump_assist: Annotated[bool, typer.Option(
+        help='Supply CMP operands and decisive jump directions, never traces or outcomes.',
+    )] = False,
+    successor_assist: Annotated[bool, typer.Option(
+        help='Also supply the selected successor’s callee return, not the file outcome.',
+    )] = False,
+):
     """Collect trace-free answers from the configured loopback model server."""
+    if sum((operand_assist, jump_assist, successor_assist)) > 1:
+        raise ValueError('Choose at most one of --operand-assist, --jump-assist, --successor-assist.')
     if output.exists():
         raise FileExistsError(output)
-    _write_benchmark_json(output, asyncio.run(run_branch(prompts, model_config())))
+    if successor_assist:
+        run = run_successor_assisted_branch
+    elif jump_assist:
+        run = run_jump_assisted_branch
+    elif operand_assist:
+        run = run_assisted_branch
+    else:
+        run = run_branch
+    _write_benchmark_json(output, asyncio.run(run(prompts, model_config())))
+
+
+@branch_bench.command('operands')
+@guard
+def inspect_branch_operands(
+    prompts: Path, output: Path,
+    with_direction: Annotated[bool, typer.Option(
+        help='Also export the direction of the decisive jump.',
+    )] = False,
+    with_return: Annotated[bool, typer.Option(
+        help='Export the direction and static should_report return value.',
+    )] = False,
+):
+    """Save static comparison evidence derived from the exported prompts."""
+    evidence = branch_successors if with_return else (
+        branch_jumps if with_direction else branch_operands
+    )
+    _write_benchmark_json(output, evidence(prompts))
+
+
+@branch_bench.command('report')
+@guard
+def report_branches(
+    prompts: Path, output: Path,
+    markdown: Annotated[Path | None, typer.Option(help='Also save a readable Markdown report.')]
+    = None,
+    explain: Annotated[bool, typer.Option(help='Review cited claims from the configured local model.')]
+    = False,
+):
+    """Verify paths and save cited findings without executing a binary."""
+    if markdown is not None and markdown.resolve() == output.resolve():
+        raise ValueError('Use different paths for the JSON and Markdown reports.')
+    for path in (output, markdown):
+        if path is not None and path.exists():
+            raise FileExistsError(path)
+    report = asyncio.run(build_branch_report(prompts, model_config() if explain else None))
+    _write_benchmark_json(output, report)
+    if markdown is not None:
+        with markdown.open('x', encoding='utf-8') as stream:
+            stream.write(render_branch_report(report))
 
 
 @branch_bench.command('score')
@@ -374,3 +454,74 @@ def score_branches(
 ):
     """Score branch operands, direction, citations and outcomes independently."""
     emit(score_branch(capture_file, predictions, split, manifest))
+
+
+@branch_bench.command('prepare-pair')
+@guard
+def prepare_branch_pair(
+    bundle: Path, output: Path, manifest: Annotated[Path, typer.Option()],
+    condition: Annotated[Condition, typer.Option()],
+):
+    """Export only the visible or the withheld condition of a frozen paired benchmark."""
+    _write_benchmark_json(output, prepare_pair(bundle, manifest, condition))
+
+
+@branch_bench.command('score-pair')
+@guard
+def score_branch_pair(
+    bundle: Path, visible_answers: Path, withheld_answers: Path,
+    manifest: Annotated[Path, typer.Option()],
+):
+    """Compare grounded full-evidence predictions with justified abstentions."""
+    emit(score_pair(bundle, manifest, visible_answers, withheld_answers))
+
+
+@branch_bench.command('prepare-counterfactual')
+@guard
+def prepare_branch_counterfactual(
+    bundle: Path, output: Path, manifest: Annotated[Path, typer.Option()],
+    condition: Annotated[Condition, typer.Option()],
+    caller: Annotated[bool, typer.Option(
+        help='The caller condition, not the callee, is inverted.',
+    )] = False,
+):
+    """Verify opposite-outcome twins and export their isolated prompts."""
+    prepare = prepare_caller_counterfactual if caller else prepare_counterfactual
+    _write_benchmark_json(output, prepare(bundle, manifest, condition))
+
+
+@branch_bench.command('score-counterfactual')
+@guard
+def score_branch_counterfactual(
+    bundle: Path, visible_answers: Path, withheld_answers: Path,
+    manifest: Annotated[Path, typer.Option()],
+    caller: Annotated[bool, typer.Option(
+        help='Score the caller-inverted counterfactual split.',
+    )] = False,
+):
+    """Score individual answers and both sides of each opposite-outcome twin."""
+    score = score_caller_counterfactual if caller else score_counterfactual
+    emit(score(bundle, manifest, visible_answers, withheld_answers))
+
+
+@value_bench.command('prepare')
+@guard
+def prepare_values(reference: Path, output: Path):
+    """Export signed register-value tasks without expected answers."""
+    _write_benchmark_json(output, prepare_value(reference))
+
+
+@value_bench.command('run')
+@guard
+def run_values(prompts: Path, output: Path):
+    """Predict EAX from disassembly on the configured loopback model."""
+    if output.exists():
+        raise FileExistsError(output)
+    _write_benchmark_json(output, asyncio.run(run_value(prompts, model_config())))
+
+
+@value_bench.command('score')
+@guard
+def score_values(reference: Path, predictions: Path):
+    """Score exact register values and abstentions by operation."""
+    emit(score_value(reference, predictions))
