@@ -2,7 +2,7 @@
 
 **Beyond decompilation. Towards program understanding.**
 
-Veyra is the [flagship project of Axioryx Labs](https://axioryxlabs.github.io/veyra/) for semantic program understanding and evidence-grounded malware behaviour reconstruction. The goal is a specialised, open-weight model that runs locally. The initial research focuses on unfamiliar Windows x86/x64 programs, cross-function behaviour and conclusions that can be checked independently.
+Veyra is [Axioryx’s flagship research project](https://axioryx.github.io/veyra/) for semantic program understanding and evidence-grounded malware behaviour reconstruction. The goal is a specialised, open-weight model that runs locally. The initial research focuses on unfamiliar Windows x86/x64 programs, cross-function behaviour and conclusions that can be checked independently.
 
 **This repository contains a workbench, not trained Veyra weights.** It replays archived evidence, inspects authorised files without executing them, and captures analyst-reviewed investigations. The [behaviour prediction pilot](evaluation/BEHAVIOUR.md) uses compiled benign Windows programs to check whether predictions agree with withheld run observations. The [Veyra-Bench protocol](evaluation/PROTOCOL.md) describes the full research plan.
 

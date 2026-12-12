@@ -1,6 +1,6 @@
 # Architecture
 
-The workbench separates evidence import, SQLite state, static artifact parsing, loopback model inference, reporting and evaluation. It runs independently of the Axioryx Labs website and does not require a trained Veyra checkpoint.
+The workbench separates evidence import, SQLite state, static artifact parsing, loopback model inference, reporting and evaluation. It runs independently of the Axioryx website and does not require a trained Veyra checkpoint.
 
 The [program-understanding protocol](evaluation/PROTOCOL.md) defines the proposed next research phase. Its planned benchmark and verification method are independent of the current workbench and temporal scorer.
 
