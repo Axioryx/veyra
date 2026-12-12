@@ -124,11 +124,25 @@ uv run --locked veyra train validate-branches data/branch-sft --config configs/b
 
 `train.jsonl` and `validation.jsonl` contain chat `messages`, with separate family, compiler variant and binary hash fields. `manifest.json` pins both split files and the holdout revision. Checks exclude public benchmark families and holdout family names, binary hashes and duplicate disassembly even when relocated. A successful build is machine-verified, not independent human review. The seed corpus is for a short training smoke test, not evidence of generalization.
 
-The default `grounded` profile produces three matched examples per input pair: the original fully visible branch task, a task tracking the helper’s return value through the comparison, and a task with the helper body withheld. GDB observes the return register and comparison independently. When the helper is withheld, the target still cites the visible comparison and jump, but abstains on the outcome and leaves the computed operand and direction unknown. Use `--profile branch` to reproduce the original branch-only corpus.
+The default `grounded` profile produces three matched examples per input pair: the original fully visible branch task, a task tracking the helper’s return value through the comparison, and a task with the helper body withheld. GDB observes the return register and comparison independently. When the helper is withheld, the target still cites the visible comparison and jump, but abstains on the outcome and leaves the computed operand and direction unknown. Use `--profile branch` to reproduce the original branch-only corpus or `--profile expanded` for the larger grounded corpus.
 
-The sample plan is a one-epoch Qwen3.5-4B LoRA configuration for a GPU backend. Validation does not train a model or make network calls. Qwen3.5-4B is not the Qwen3-4B used in the original pilot: record an untuned Qwen3.5-4B baseline under the same inference conditions before evaluating the adapter. Keep the private holdout local and use only the training split for optimization.
+### Expanded corpus for Colab
 
-For a free-GPU smoke test, import [the Colab notebook](../training/veyra_branch_colab.ipynb), select an available T4 runtime, and upload a ZIP containing only `train.jsonl`, `validation.jsonl` and `manifest.json`. The notebook uses a 2,048-token limit, computes loss only on assistant answers, and exports a LoRA adapter plus run metadata. It does not require Drive mounting or a paid API. Leave the frozen holdout on your machine. When evaluating the adapter, use the same base revision, prompt format, context and quantisation settings for untuned and tuned inference; validation loss is not a holdout score.
+The expanded profile has 42 training families (504 examples) and six validation families (72 examples). Each has two compiler variants and two opposite-outcome input pairs. The 38 added families each pair one larger-input write with one smaller-input write, so input magnitude alone cannot separate their outcomes. The examples are debugger-labelled benign programs, not malware, and the families share the same controlled branch-task structure.
+
+```sh
+uv run --locked veyra dataset build-branches data/branch-sft-expanded --profile expanded --holdout data/branch-holdout/bundle.json --manifest data/branch-holdout/freeze.json
+uv run --locked veyra train validate-branches data/branch-sft-expanded --config configs/branch-training.json --holdout data/branch-holdout/bundle.json --manifest data/branch-holdout/freeze.json
+uv run --locked python -m zipfile -c data/branch-sft-expanded/veyra_branch_colab_inputs.zip data/branch-sft-expanded/manifest.json data/branch-sft-expanded/train.jsonl data/branch-sft-expanded/validation.jsonl
+```
+
+Open [the notebook in Colab](https://colab.research.google.com/github/Axioryx/veyra/blob/main/training/veyra_branch_colab.ipynb), select an available T4 GPU runtime, and upload only `veyra_branch_colab_inputs.zip`. GPU availability and session length vary on the free tier. The private holdout stays local and is not in the ZIP.
+
+- The default plan uses the pinned Qwen3.5-4B revision, NF4 QLoRA, rank 16, a 2,048-token context limit, assistant-only labels, and two epochs. That is 252 optimizer updates for the expanded training split.
+- To persist progress, choose `CHECKPOINT_MODE = 'new'`, set a unique `RUN_NAME`, and explicitly authorize Drive. The notebook keeps the latest two checkpoints, saving every 25 updates by default and at the final update. To continue, choose `resume` with the same run name, upload the same ZIP, and keep the settings and runtime compatible. The default `stateless` mode does not mount Drive and cannot resume after a reset.
+- Download the final adapter ZIP after training. Run the private raw-disassembly holdout locally with the same prompt format, base revision, quantisation, and decoding settings for the tuned and untuned runs. Compare exact operands, branch directions, citations, and supported abstentions; validation loss is not a holdout score.
+
+`veyra train validate-branches` checks the corpus and training plan without starting training or making network calls. The notebook does not publish to the Hub or use a paid API.
 
 ## Adapter pilots
 

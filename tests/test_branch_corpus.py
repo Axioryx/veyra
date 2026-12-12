@@ -65,6 +65,14 @@ def _triplet(family, digest):
     return [full, *_grounded_rows(family, digest, 'o0', 1, evidence, observed, citation)]
 
 
+def test_different_helpers_cannot_share_a_masked_listing_across_splits():
+    train, val = _triplet('weighted-product', 'a' * 64), _triplet('exact-grade', 'b' * 64)
+    for row in val:
+        row.messages[1].content = row.messages[1].content.replace('cmp ecx', 'cmp eax')
+    with pytest.raises(ValueError, match=r'weighted-product \(train\) and exact-grade \(validation\)'):
+        _partition({'train': train, 'validation': val}, set(), set(), set(), grounded=True)
+
+
 def test_grounded_variants_hide_only_the_helper_and_keep_visible_citations():
     train, val = _triplet('weighted-product', 'a' * 64), _triplet('exact-grade', 'b' * 64)
     assert _partition({'train': train, 'validation': val}, set(), set(), set(),

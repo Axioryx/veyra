@@ -2,6 +2,7 @@
 
 import hashlib
 import re
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from itertools import pairwise
 from pathlib import Path
@@ -61,11 +62,83 @@ _PROGRAMS = (
     _Program('exact-grade', 'input % 3 + (input >> 3)', 'jne', 7, False,
              ((49, 50), (56, 57)), 'validation'),
 )
-_PROGRAM_SPLITS = {program.name: program.split for program in _PROGRAMS}
+# These benign transforms are distinct families, not threshold variants of the pilot programs.
+# Each added family pairs one larger-input write with one smaller-input write.
+_EXPANDED_PROGRAMS = (
+    _Program('folded-bits', '(input ^ (input >> 2)) & 15', 'jbe', 8, True, ((8, 10), (72, 45))),
+    _Program('dual-remainders', 'input % 11 - input % 5', 'jl', 3, False, ((21, 47), (76, 59))),
+    _Program('offset-square', '(input - 32) * (input - 32) / 16', 'jbe', 25, True,
+             ((11, 52), (53, 12))),
+    _Program('cap-then-offset', 'input > 44 ? 88 - input : input + 3', 'jl', 21, True,
+             ((17, 67), (68, 25))),
+    _Program('low-pair-product', '(input & 3) * ((input >> 2) & 7)', 'jbe', 4, False,
+             ((72, 78), (66, 43))),
+    _Program('conditional-remainder', 'input % 3 == 0 ? input / 3 : input % 17', 'jl', 10, True,
+             ((18, 46), (76, 60))),
+    _Program('fold-overlap', '((input >> 1) | (input >> 4)) & 7', 'jne', 4, True,
+             ((9, 56), (8, 5))),
+    _Program('seventh-credit', 'input - 11 * (input / 7)', 'jl', -19, False, ((48, 66), (36, 35))),
+    _Program('triangular-credit', '(input * (input + 1) / 2) % 29', 'jbe', 14, True,
+             ((68, 75), (65, 40))),
+    _Program('mixed-nibbles', '((input << 2) ^ (input >> 1)) & 63', 'jl', 32, True,
+             ((16, 45), (75, 56))),
+    _Program('weighted-tens', '(input % 10) * 4 - input / 10', 'jbe', 12, False,
+             ((32, 55), (85, 71))),
+    _Program('odd-absolute', 'input & 1 ? 34 - input : input - 21', 'jl', 0, True,
+             ((49, 64), (20, 19))),
+    _Program('constant-overshoot', '(input * 3 + 5) % 16', 'jne', 7, True, ((70, 75), (54, 36))),
+    _Program('rounded-taper', '(input + 3) / 7 + (96 - input) / 11', 'jl', 11, False,
+             ((39, 44), (74, 45))),
+    _Program('three-mode', 'input % 3 == 0 ? input / 2 : input % 3 == 1 ? 9 - input : input + 6',
+             'jl', 6, True, ((29, 55), (84, 70))),
+    _Program('bit-stride-cost', '((input & 0x55) >> 1) - ((input & 0x2a) << 1)', 'jl', -16, True,
+             ((46, 64), (32, 16))),
+    _Program('bucket-fence', '(input >> 3) == 5 ? (input & 7) - 2 : (input >> 2) + 1', 'jne', 4,
+             False, ((45, 46), (63, 15))),
+    _Program('signed-foldback', 'input > 29 ? 29 - input / 2 : input % 13 - 8', 'jl', -3, True,
+             ((4, 12), (73, 50))),
+    _Program('tempered-counter', '(input & 15) + ((input >> 4) << 1) - 9', 'jl', 9, True,
+             ((46, 53), (79, 67))),
+    _Program('midpoint-product', '(input - 26) * (input % 6 - 1)', 'jl', 8, False,
+             ((44, 61), (18, 13))),
+    _Program('double-bias', 'input + (input ^ 0x35) - 73', 'jl', 0, True, ((59, 61), (62, 29))),
+    _Program('capped-sum', '(input > 40 ? 40 : input) + input % 9 - 17', 'jbe', 20, True,
+             ((13, 33), (36, 35))),
+    _Program('reverse-chunks', '(input % 8) * 8 + 7 - (input >> 3)', 'jl', 29, False,
+             ((24, 52), (82, 63))),
+    _Program('centred-slices', '(input - 45) / 4 + (input & 3)', 'jl', 0, True, ((40, 62), (32, 31))),
+    _Program('uneven-quotient', '(input + 7) / 9 - (input ^ 6) / 12', 'jne', 3, True,
+             ((60, 72), (38, 27))),
+    _Program('gated-lane', '(input & 6) == 4 ? (input >> 1) + 2 : input % 13', 'jl', 12, False,
+             ((76, 82), (69, 43))),
+    _Program('time-bucket-distance', 'input % 17 > 8 ? 17 - input % 17 : input % 17', 'jbe', 4,
+             True, ((22, 51), (80, 64))),
+    _Program('quotient-mask', '(input / 3) & (input / 5)', 'jne', 0, True, ((37, 53), (20, 7))),
+    _Program('shift-lane-sum', '((input << (input & 3)) & 31) + (input >> 4)', 'jbe', 18, False,
+             ((53, 71), (32, 24))),
+    _Program('band-delta-product', '(input % 7 - 2) * (input % 5 - 1)', 'jl', 2, True,
+             ((71, 82), (72, 39))),
+    _Program('carry-window', '(input + 19) ^ (input - 5)', 'jl', 25, True, ((17, 37), (80, 69))),
+    _Program('lopsided-distance', 'input > 43 ? (input - 43) * 2 : (43 - input) / 3', 'jbe', 8,
+             False, ((16, 47), (48, 17))),
+    _Program('offset-crossfade', '(input & 1 ? input / 2 : 53 - input) ^ 7', 'jl', 18, True,
+             ((51, 70), (28, 21))),
+    _Program('five-phase-tally', '(input / 10 + 2 * (input % 5)) % 13', 'jne', 5, True,
+             ((68, 104), (69, 36))),
+    _Program('range-product-distance', '(input - 17) * (input - 39)', 'jl', 22, False,
+             ((17, 40), (39, 16)), 'validation'),
+    _Program('complemented-slot', '((input >> 2) ^ ~input) & 31', 'jbe', 18, True,
+             ((31, 47), (89, 80)), 'validation'),
+    _Program('mixed-ceiling', '(input + 2) / 3 + (input + 8) / 9 - input % 6', 'jl', 15, True,
+             ((38, 41), (36, 18)), 'validation'),
+    _Program('asymmetric-fold', 'input % 11 < 4 ? 31 - input / 3 : (input % 11) * 3', 'jne', 21,
+             False, ((62, 79), (40, 35)), 'validation'),
+)
+_PROGRAM_SPLITS = {program.name: program.split for program in (*_PROGRAMS, *_EXPANDED_PROGRAMS)}
 _INSN = re.compile(r'^\s*([0-9a-f]+):\s+(\w+)\s*(.*)$')
 _REGISTER = re.compile(r'^(e[a-z0-9]+|r[89]d|r1[0-5]d),0x[0-9a-f]+$')
 _LIMIT = 2 * 1024 * 1024
-CorpusProfile = Literal['branch', 'grounded']
+CorpusProfile = Literal['branch', 'grounded', 'expanded']
 _VALUE_INSTRUCTIONS = (
     'Read the Intel-syntax disassembly only. An input enters process_input in ECX. Track the '
     'signed 32-bit value returned in EAX by transform_input and the computed register operand '
@@ -281,8 +354,12 @@ def _partition(
             assembly_key = _assembly_key(task.disassembly)
             if assembly_key in excluded_assembly:
                 raise ValueError('Corpus disassembly overlaps the frozen holdout.')
-            if disassembly_split.setdefault(assembly_key, split) != split:
-                raise ValueError('Identical disassembly crosses the corpus splits.')
+            owner_split, owner_family = disassembly_split.setdefault(assembly_key, (split, family))
+            if owner_split != split:
+                raise ValueError(
+                    'Identical disassembly crosses the corpus splits: '
+                    f'{owner_family} ({owner_split}) and {family} ({split}).'
+                )
             fingerprint = _digest(kind, task.disassembly, inputs)
             if fingerprint in seen:
                 raise ValueError('Duplicate branch-training example.')
@@ -317,6 +394,30 @@ def _exclusions(path, manifest):
     )
 
 
+def _capture_program(program: _Program, gcc: Path, objdump: Path, gdb: Path, root: Path,
+                     excluded_binaries: set[str]):
+    all_inputs = tuple(value for pair in program.pairs for value in pair)
+    source = _branch_source(program.mnemonic, program.threshold, program.expression,
+                            program.taken_writes)
+    fixture = _Fixture(program.name, source, 0, all_inputs, ('transform_input', 'should_report'))
+    captures = []
+    for variant in ('o0', 'o2'):
+        binary, digest, assembly = _compile_fixture(gcc, objdump, root, fixture, variant)
+        if digest in excluded_binaries:
+            raise ValueError(f'{program.name}: a corpus build overlaps the frozen holdout.')
+        evidence, citation = _evidence(assembly, program.mnemonic)
+        for pair in program.pairs:
+            predictions = [
+                _observe_branch(gdb, binary, binary.parent / f'run-{value}', value,
+                                assembly, program.mnemonic)
+                for value in (pair if variant == 'o0' else pair[::-1])
+            ]
+            if {row['outcome'] for row in predictions} != {'write', 'no_write'}:
+                raise ValueError(f'{program.name}/{variant}/{pair}: expected opposite outcomes.')
+            captures.append((variant, digest, evidence, citation, predictions))
+    return captures
+
+
 def build_branch_corpus(
     output: Path, holdout: Path, manifest: Path, profile: CorpusProfile = 'grounded'
 ) -> dict:
@@ -328,7 +429,10 @@ def build_branch_corpus(
     gdb = _path_tool('gdb.exe')
     if gdb is None:
         raise ValueError('Building the branch corpus requires GNU GDB on PATH.')
-    grounded = profile == 'grounded'
+    grounded = profile != 'branch'
+    programs = (*_PROGRAMS, *_EXPANDED_PROGRAMS) if profile == 'expanded' else _PROGRAMS
+    if any(program.name in excluded_families for program in programs):
+        raise ValueError('A corpus family overlaps the frozen holdout.')
     rows = {'train': [], 'validation': []}
     with TemporaryDirectory(prefix='veyra-branch-corpus-') as directory:
         root = Path(directory)
@@ -337,32 +441,21 @@ def build_branch_corpus(
         debugger = debugger.decode('utf-8', errors='replace').splitlines()[0]
         if not debugger.startswith('GNU gdb '):
             raise ValueError('Building the branch corpus requires GNU GDB.')
-        for program in _PROGRAMS:
-            all_inputs = tuple(value for pair in program.pairs for value in pair)
-            source = _branch_source(
-                program.mnemonic, program.threshold, program.expression, program.taken_writes,
-            )
-            fixture = _Fixture(
-                program.name, source, 0, all_inputs, ('transform_input', 'should_report'),
-            )
-            for variant in ('o0', 'o2'):
-                binary, digest, assembly = _compile_fixture(gcc, objdump, root, fixture, variant)
-                if program.name in excluded_families or digest in excluded_binaries:
-                    raise ValueError('A corpus build overlaps the frozen holdout.')
-                evidence, citation = _evidence(assembly, program.mnemonic)
-                for pair in program.pairs:
-                    predictions = [
-                        _observe_branch(gdb, binary, binary.parent / f'run-{value}', value,
-                                        assembly, program.mnemonic)
-                        for value in (pair if variant == 'o0' else pair[::-1])
-                    ]
-                    items = rows[program.split]
+
+        def capture(program):
+            return _capture_program(program, gcc, objdump, gdb, root, excluded_binaries)
+
+        # Separate build/run directories and bounded concurrency; keep JSONL in fixture order.
+        with ThreadPoolExecutor(max_workers=4) as workers:
+            for program, captures in zip(programs, workers.map(capture, programs), strict=True):
+                items = rows[program.split]
+                for variant, digest, evidence, citation, predictions in captures:
                     index = len(items) + 1
                     items.append(_example(program.name, digest, variant, f'branch-{index:02d}',
                                           evidence, predictions, citation))
                     if grounded:
                         items.extend(_grounded_rows(program.name, digest, variant, index,
-                                                   evidence, predictions, citation))
+                                                    evidence, predictions, citation))
     specs = _partition(rows, excluded_families, excluded_binaries, excluded_assembly,
                        grounded=grounded)
     output.mkdir(parents=True, exist_ok=False)

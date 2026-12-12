@@ -38,6 +38,12 @@ Both runs used the base Qwen3.5-4B Q4_K_M GGUF with no adapters, `llama.cpp` b12
 
 Holdout freeze SHA-256: `c1007d722f69bdd4c8c3307e7fef82a575287afbee89accc7a28638e3f88fc96`. The [frozen disassembly benchmark](../README.md#frozen-disassembly-benchmark) documents the command and label contract. The holdout's source, listings, and labels remain private so they can support further held-out comparisons.
 
+### Matched sign-flag replay
+
+On a second, separately authored six-family holdout, an unsupported `jns` instruction stopped the verifier early in four cases. Supporting the sign flag after modeled comparisons and register self-tests allowed three paths to reach a known result and the fourth to reach its actual missing-helper blocker.
+
+On the unchanged 24 cases, the offline verifier and the same Qwen3.5-4B Vulkan evidence reviewer both improved from 21 to 24 correct findings and from 20 to 24 findings with exact citations. Exact blocker citations improved from 6/7 to 7/7 without any guesses. Model wall time was 278.47 s before and 283.24 s after. This is a verifier change, not a result of model training. The second freeze SHA-256 is `1247c0f0ca2d58ac08480875a558b956f891ed741da3bb5104a8590944594748`.
+
 ## Proposed test set
 
 | Primary category | Tasks |
