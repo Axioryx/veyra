@@ -34,7 +34,7 @@ wheels = [
 ]
 
 [[package]]
-name = "axioryx-veyra"
+name = "axioryxlabs-veyra"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [

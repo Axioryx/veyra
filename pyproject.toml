@@ -3,7 +3,7 @@ requires = ["hatchling>=1.27,<2"]
 build-backend = "hatchling.build"
 
 [project]
-name = "axioryx-veyra"
+name = "axioryxlabs-veyra"
 version = "0.1.0"
 description = "Local defensive evidence replay and investigation"
 requires-python = ">=3.12"
