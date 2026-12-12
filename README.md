@@ -57,6 +57,24 @@ uv run veyra backup data/backup.sqlite3
 
 Static analysis does not open network connections or execute the file. Imports are not runtime behaviour. Use an isolated workstation or VM for untrusted artifacts: parser bugs are possible. Add `--record` to persist static metadata by SHA-256 without keeping the file or its path; retrieve it with `veyra analyze show SHA256`. `veyra detect ID` emits an exact-hash YARA candidate only for a reviewed SHA-256 finding. The CLI does not claim engine validation or deploy rules.
 
+## Analyse ordinary disassembly
+
+Export a benign Windows x64 binary you control with `objdump -d -M intel --no-show-raw-insn program.exe > program.asm`. Veyra reads the resulting text, not the executable. Select an entry symbol (one signed integer in `ECX`), a direct target symbol, and concrete inputs:
+
+```sh
+uv run --locked veyra analyze disassembly program.asm report.json --entry choose_recording --target save_measurement --input 5 --input 19 --markdown report.md
+```
+
+A finding identifies a reachable direct call or tail jump, a verified return without reaching that target, or an unresolved path. It is not a general disassembler: stripped listings without the required symbols, indirect control flow, unmodeled instructions and unknown state cannot prove reachability. The report does not enter the target or observe runtime effects.
+
+Optionally attach externally recorded effects with `--observations FILE.json`. The file contains `listing_sha256` (SHA-256 of the exact input listing bytes), `entry`, `target`, and `observations` (rows with `input` and `effect`, which is `observed` or `not_observed`). The report identifies these as supplied records; Veyra does not authenticate them. `--review evidence` checks an optional local model's cited findings from static evidence; `--review disassembly` supplies scoped disassembly instead for comparison. Neither sees the recorded effects or can modify the deterministic findings.
+
+### Frozen disassembly benchmark
+
+Use `veyra benchmark disassembly freeze SUITE.json FREEZE.json`, then `veyra benchmark disassembly run SUITE.json FREEZE.json SCORES.json`. Add `--review disassembly` or `--review evidence` for a matched local-model comparison. The scorer uses the suite's independent labels, not agreement with the verifier. It separates exact findings, exact citations, supported abstentions, and claims made despite unresolved evidence.
+
+The private suite holds `version: 1` and a `families` array. Each family has `id`, `binary_sha256`, `entry`, `target`, `omitted_symbol`, an `intact` and `withheld` listing descriptor (`file` and `sha256`, files beside the suite), and two `cases`. Each case contains `input`, `intact`, and `withheld` labels; each label has a `finding` (`reaches_target`, `returns_without_target`, or `unknown`) and `citations` (hex addresses prefixed by `@`). Use a native trace to label the last conditional jump and terminal instruction, or just the call or jump blocked by the omitted body. Withholding an irrelevant helper does not require abstention. Keep suite data private and keep entire program families out of training.
+
 ## Verify a branch path
 
 [Export branch prompts](evaluation/BRANCH.md#reproduce) from the bundled benign fixtures, then run:

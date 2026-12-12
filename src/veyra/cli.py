@@ -35,6 +35,8 @@ from .branch_run import (
     run_jump_assisted_branch,
     run_successor_assisted_branch,
 )
+from .disassembly_bench import freeze_disassembly, run_disassembly_benchmark
+from .disassembly_report import ReviewMode, build_disassembly_report, render_disassembly_report
 from .llm import ModelConfig
 from .program_bench import Split, export_tasks, score_program
 from .temporal import benchmark_file
@@ -49,9 +51,11 @@ datasets = typer.Typer(no_args_is_help=True)
 benchmark = typer.Typer(no_args_is_help=True)
 behaviour_bench = typer.Typer(no_args_is_help=True)
 branch_bench = typer.Typer(no_args_is_help=True)
+disassembly_bench = typer.Typer(no_args_is_help=True)
 value_bench = typer.Typer(no_args_is_help=True)
 benchmark.add_typer(behaviour_bench, name='behaviour')
 benchmark.add_typer(branch_bench, name='branch')
+benchmark.add_typer(disassembly_bench, name='disassembly')
 benchmark.add_typer(value_bench, name='value')
 train = typer.Typer(no_args_is_help=True)
 for name, commands in [('providers', providers), ('analyze', analysis), ('reports', reports),
@@ -422,6 +426,57 @@ def inspect_branch_operands(
         branch_jumps if with_direction else branch_operands
     )
     _write_benchmark_json(output, evidence(prompts))
+
+
+@disassembly_bench.command('freeze')
+@guard
+def freeze_disassembly_suite(suite: Path, manifest: Path):
+    """Freeze reviewed disassembly labels and both listing views."""
+    _write_benchmark_json(manifest, freeze_disassembly(suite))
+
+
+@disassembly_bench.command('run')
+@guard
+def run_disassembly_suite(
+    suite: Path, manifest: Path, output: Path,
+    review: Annotated[ReviewMode | None, typer.Option(help='Optional local model evidence mode.')]
+    = None,
+):
+    """Score verifier or model findings against the frozen, independently observed cases."""
+    if output.exists():
+        raise FileExistsError(output)
+    report = asyncio.run(run_disassembly_benchmark(
+        suite, manifest, review, model_config() if review else None,
+    ))
+    _write_benchmark_json(output, report)
+
+
+@analysis.command('disassembly')
+@guard
+def analyze_disassembly(
+    listing: Path, output: Path,
+    entry: Annotated[str, typer.Option(help='Entry symbol; called with the given signed ECX.')],
+    target: Annotated[str, typer.Option(help='Direct call or tail-jump target to check.')],
+    inputs: Annotated[list[int], typer.Option('--input', help='Concrete input; repeat as needed.')],
+    markdown: Annotated[Path | None, typer.Option()] = None,
+    observations: Annotated[Path | None, typer.Option(help='Separate recorded effect JSON.')] = None,
+    review: Annotated[ReviewMode | None, typer.Option(help='Optional local model evidence mode.')]
+    = None,
+):
+    """Verify supported concrete paths in GNU objdump PE/x64 text, without execution."""
+    if markdown is not None and markdown.resolve() == output.resolve():
+        raise ValueError('Use different paths for the JSON and Markdown reports.')
+    for path in (output, markdown):
+        if path is not None and path.exists():
+            raise FileExistsError(path)
+    report = asyncio.run(build_disassembly_report(
+        listing, entry, target, inputs, observations=observations,
+        mode=review, config=model_config() if review else None,
+    ))
+    _write_benchmark_json(output, report)
+    if markdown is not None:
+        with markdown.open('x', encoding='utf-8') as stream:
+            stream.write(render_disassembly_report(report))
 
 
 @branch_bench.command('report')
