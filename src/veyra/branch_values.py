@@ -26,11 +26,12 @@ _REGS.update({name: (base, 32) for name, base in (
     ('eax', 'rax'), ('ecx', 'rcx'), ('edx', 'rdx'), ('r8d', 'r8'),
 )})
 _BINARY = {'add': add, 'sub': sub, 'and': and_, 'or': or_, 'xor': xor}
-_COND: dict[str, tuple[Callable[[int, int], bool], bool]] = {
+_RELATIONS: dict[str, tuple[Callable[[int, int], bool], bool]] = {
     'e': (eq, False), 'ne': (ne, False), 'l': (lt, True), 'le': (le, True),
     'g': (gt, True), 'ge': (ge, True), 'b': (lt, False), 'be': (le, False),
     'a': (gt, False), 'ae': (ge, False),
 }
+_CONDITIONS = frozenset((*_RELATIONS, 's', 'ns'))
 _STACK_BASE = 0x10000
 _STACK_LIMIT = 4096
 _STEPS = 128
@@ -175,7 +176,10 @@ def _target(token: str) -> str:
 
 
 def _matches(condition: str, left: int, right: int, width: int) -> bool:
-    comparison, signed = _COND[condition]
+    if condition in ('s', 'ns'):
+        # SF is the sign of the width-limited result, not a signed less-than comparison.
+        return (_signed(left - right, width) < 0) == (condition == 's')
+    comparison, signed = _RELATIONS[condition]
     if signed:
         left, right = _signed(left, width), _signed(right, width)
     return comparison(left, right)
@@ -241,7 +245,7 @@ class _Machine:
             self.stack.update(zip(span, value.to_bytes(4, 'little'), strict=True))
 
     def _compare(self, condition: str) -> bool:
-        if self.condition is None or condition not in _COND:
+        if self.condition is None or condition not in _CONDITIONS:
             raise _Unsupported
         return _matches(condition, *self.condition)
 
@@ -267,6 +271,9 @@ class _Machine:
             case 'cmp', [dst, src]:
                 bits = _width(dst)
                 self.condition = self._read(dst, bits), self._read(src, bits), bits
+            case 'test', [dst, src] if dst == src and dst in _REGS:
+                # TEST reg,reg sets the modeled flags as CMP reg,0 does.
+                self.condition = self._read_reg(dst), 0, _width(dst)
             case 'push', ['rbp']:
                 self.regs['rsp'] -= 8
                 for i in self._stack_range(self.regs['rsp'], 8):
@@ -389,7 +396,7 @@ def _comparison(
         raise _Unsupported
     report = blocks['should_report']
     sites = [ix for ix, (insn, jump) in enumerate(zip(report.code, report.code[1:]))
-             if insn.op == 'cmp' and jump.op.startswith('j') and jump.op[1:] in _COND]
+             if insn.op == 'cmp' and jump.op.startswith('j') and jump.op[1:] in _CONDITIONS]
     if len(sites) != 1:
         raise _Unsupported
     stop = sites[0]

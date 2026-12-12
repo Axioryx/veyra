@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from .branch_values import _COND, _REGS, _STACK_BASE, _Block, _Insn, _Machine, _signed, _Unsupported
+from .branch_values import _CONDITIONS, _STACK_BASE, _Block, _Insn, _Machine, _signed, _Unsupported
 from .evidence import read_bytes
 
 _SYMBOL = re.compile(r'[A-Za-z_.$][A-Za-z0-9_.$@-]{0,127}')
@@ -15,7 +15,7 @@ _DEST = re.compile(r'([0-9a-fA-F]{1,16})(?: <[^<>]+>)?')
 _RAW_BYTE = re.compile(r'[0-9a-fA-F]{2}')
 _FORMAT = re.compile(r'(?m)^\S.*:\s+file format pei-x86-64\s*$')
 _DEPTH = 4
-_JUMPS = frozenset(f'j{suffix}' for suffix in _COND)
+_JUMPS = frozenset(f'j{suffix}' for suffix in _CONDITIONS)
 
 
 def _address(token: str) -> str:
@@ -185,9 +185,6 @@ def verify_input(program: Program, value: int) -> dict:
                 decisive = site
                 evidence.append({'address': site, 'kind': 'branch', 'mnemonic': op,
                                  'taken': taken, 'successor': block.code[index].address})
-            elif op == 'test' and len(args) == 2 and args[0] == args[1] and args[0] in _REGS:
-                reg = args[0]
-                machine.condition = machine._read_reg(reg), 0, _REGS[reg][1]
             else:
                 machine._step_data(op, args)
         raise _Unsupported('instruction budget exhausted')

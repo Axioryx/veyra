@@ -59,7 +59,7 @@ def test_unsupported_state_never_emits_operand(helper):
 
 @pytest.mark.parametrize(('mnemonic', 'taken'), [
     ('jl', (True, False)), ('jbe', (False, True)), ('jg', (False, False)),
-    ('ja', (True, False)), ('je', (False, True)),
+    ('ja', (True, False)), ('je', (False, True)), ('js', (True, False)), ('jns', (False, True)),
 ])
 def test_decisive_direction_uses_signedness_and_stops_at_branch(mnemonic, taken):
     text = _assembly('mov eax,ecx', 'sub eax,0x2', 'ret')

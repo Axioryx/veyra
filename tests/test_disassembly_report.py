@@ -88,6 +88,38 @@ def test_unresolved_path_does_not_prove_unreachability(tmp_path, text, blocker):
     assert blocker in row['evidence'][-1]['detail']
 
 
+@pytest.mark.parametrize(('setup', 'operation', 'jump', 'reaches'), [
+    ('mov eax,ecx', 'cmp eax,0x1', 'jns', (True, False, True)),
+    ('mov eax,ecx', 'cmp eax,0x1', 'js', (False, True, False)),
+    ('mov eax,ecx', 'test eax,eax', 'js', (True, True, False)),
+    ('mov eax,ecx', 'test rax,rax', 'jns', (True, True, True)),
+    ('movsxd rax,ecx', 'test rax,rax', 'jns', (False, False, True)),
+])
+def test_sign_branch_uses_width_limited_flags(tmp_path, setup, operation, jump, reaches):
+    listing = _fixture(tmp_path, f'''
+sample.exe:     file format pei-x86-64
+
+Disassembly of section .text:
+
+0000000140001000 <route_sample>:
+   140001000: {setup}
+   140001003: {operation}
+   140001007: {jump} 140001010 <route_sample+0x10>
+   140001009: ret
+   140001010: jmp 140001040 <record_sample>
+
+0000000140001040 <record_sample>:
+   140001040: ret
+''')
+    report = asyncio.run(build_disassembly_report(
+        listing, 'route_sample', 'record_sample', [-(1 << 31), -1, 1],
+    ))
+    for row, taken in zip(report['findings'], reaches, strict=True):
+        assert row['finding'] == ('reaches_target' if taken else 'returns_without_target')
+        assert row['citations'] == ['@140001007', '@140001010' if taken else '@140001009']
+        assert row['evidence'][0]['taken'] is taken
+
+
 def test_observation_cannot_be_rebound_to_another_listing(tmp_path):
     listing = _fixture(tmp_path)
     trace = _observed(listing, '1' * 64)
