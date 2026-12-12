@@ -134,7 +134,10 @@ Disassembly of section .text:
    140001002: je 140001010 <route_sample+0x10>
    140001004: call 140001030 <absent_helper>
    140001009: jmp 140001040 <record_sample>
-   140001010: ret
+   140001010: cmp ecx,0x1
+   140001013: jne 140001016 <route_sample+0x16>
+   140001015: ret
+   140001016: ret
 
 0000000140001040 <record_sample>:
    140001040: ret
@@ -148,12 +151,11 @@ Disassembly of section .text:
         claims = []
         for card in cards if include_completed else cards[:1]:
             stop = card['stop']
-            branches = [event['address'] for event in card['steps'] if event['kind'] == 'branch']
-            blocked = stop['kind'] == 'blocked'
+            branch = card['last_branch']
             claims.append({
                 'input': card['input'],
-                'finding': 'unknown' if blocked else 'returns_without_target',
-                'citations': ([] if blocked else branches[-1:]) + [stop['address']],
+                'finding': 'unknown' if stop['kind'] == 'blocked' else 'returns_without_target',
+                'citations': ([branch['address']] if branch else []) + [stop['address']],
             })
         return httpx.Response(200, json={'choices': [{'finish_reason': 'stop', 'message': {
             'content': json.dumps({'claims': claims}),
@@ -172,6 +174,43 @@ Disassembly of section .text:
         'input': 1, 'finding': 'unknown', 'citations': ['@140001004'],
     }
     assert completed['model_review']['claim'] == {
-        'input': 0, 'finding': 'returns_without_target', 'citations': ['@140001002', '@140001010'],
+        'input': 0, 'finding': 'returns_without_target', 'citations': ['@140001013', '@140001016'],
     }
+    assert [e['address'] for e in completed['evidence'] if e['kind'] == 'branch'] == [
+        '@140001002', '@140001013',
+    ]
     assert blocked['model_review']['status'] == completed['model_review']['status'] == 'accepted'
+
+
+def test_branchless_evidence_review_cites_only_the_terminal(tmp_path):
+    listing = _fixture(tmp_path, '''
+sample.exe:     file format pei-x86-64
+
+Disassembly of section .text:
+
+0000000140001000 <route_sample>:
+   140001000: jmp 140001040 <record_sample>
+
+0000000140001040 <record_sample>:
+   140001040: ret
+''')
+
+    def respond(request):
+        payload = json.loads(request.content)
+        card, = json.loads(payload['messages'][1]['content'])['cards']
+        branch = card['last_branch']
+        claim = {
+            'input': card['input'], 'finding': 'reaches_target',
+            'citations': ([branch['address']] if branch else []) + [card['stop']['address']],
+        }
+        return httpx.Response(200, json={'choices': [{'finish_reason': 'stop', 'message': {
+            'content': json.dumps({'claims': [claim]}),
+        }}]})
+
+    config = ModelConfig(provider='openai', base_url='http://127.0.0.1:8000', model='test')
+    row, = asyncio.run(build_disassembly_report(
+        listing, 'route_sample', 'record_sample', [0],
+        mode='evidence', config=config, transport=httpx.MockTransport(respond),
+    ))['findings']
+    assert row['model_review']['status'] == 'accepted'
+    assert row['model_review']['claim']['citations'] == ['@140001000']
