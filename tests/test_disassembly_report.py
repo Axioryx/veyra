@@ -120,3 +120,58 @@ def test_local_review_does_not_see_native_markers_or_override_proof(tmp_path, mo
     ))['findings']
     assert row['finding'] == 'reaches_target' and row['supplied_observation'] == 'not_observed'
     assert row['model_review']['status'] == 'rejected'
+
+
+@pytest.mark.parametrize('include_completed', [True, False])
+def test_evidence_review_distinguishes_blocked_and_completed_paths(tmp_path, include_completed):
+    listing = _fixture(tmp_path, '''
+sample.exe:     file format pei-x86-64
+
+Disassembly of section .text:
+
+0000000140001000 <route_sample>:
+   140001000: test ecx,ecx
+   140001002: je 140001010 <route_sample+0x10>
+   140001004: call 140001030 <absent_helper>
+   140001009: jmp 140001040 <record_sample>
+   140001010: ret
+
+0000000140001040 <record_sample>:
+   140001040: ret
+''')
+
+    def respond(request):
+        payload = json.loads(request.content)
+        cards = json.loads(payload['messages'][1]['content'])['cards']
+        claims_schema = payload['response_format']['json_schema']['schema']['properties']['claims']
+        assert claims_schema['minItems'] == claims_schema['maxItems'] == len(cards)
+        claims = []
+        for card in cards if include_completed else cards[:1]:
+            stop = card['stop']
+            branches = [event['address'] for event in card['steps'] if event['kind'] == 'branch']
+            blocked = stop['kind'] == 'blocked'
+            claims.append({
+                'input': card['input'],
+                'finding': 'unknown' if blocked else 'returns_without_target',
+                'citations': ([] if blocked else branches[-1:]) + [stop['address']],
+            })
+        return httpx.Response(200, json={'choices': [{'finish_reason': 'stop', 'message': {
+            'content': json.dumps({'claims': claims}),
+        }}]})
+
+    config = ModelConfig(provider='openai', base_url='http://127.0.0.1:8000', model='test')
+    blocked, completed = asyncio.run(build_disassembly_report(
+        listing, 'route_sample', 'record_sample', [1, 0],
+        mode='evidence', config=config, transport=httpx.MockTransport(respond),
+    ))['findings']
+    if not include_completed:
+        assert blocked['finding'] == 'unknown' and completed['finding'] == 'returns_without_target'
+        assert blocked['model_review'] == completed['model_review'] == {'status': 'invalid_inputs'}
+        return
+    assert blocked['model_review']['claim'] == {
+        'input': 1, 'finding': 'unknown', 'citations': ['@140001004'],
+    }
+    assert completed['model_review']['claim'] == {
+        'input': 0, 'finding': 'returns_without_target', 'citations': ['@140001002', '@140001010'],
+    }
+    assert blocked['model_review']['status'] == completed['model_review']['status'] == 'accepted'

@@ -21,6 +21,23 @@ The example predictions are hand-written, not model outputs. For a model run, gi
 
 This pilot is closed-set: it scores selected claims rather than grading free-form prose. The answer key records which combinations of evidence independently support each claim. A correct claim with only partial support, or a citation outside the evidence shown, does not count as grounded. Case accuracy requires every expected claim, no extra claims, and sufficient citations, or the correct abstention. A refusal is never credited as abstention. Equivalent-group consistency compares claim selections only when every variant in that group was answered; it can be high even when the answers are wrong. Undefined rates are `null`. Latency and memory are not measured by this offline scorer.
 
+## Private held-out disassembly pilot
+
+The evidence-card reviewer was tested without prompt or model changes on six new self-authored Windows x64 program families. Twelve native runs established the reached instruction path and a separate run per input corroborated the expected marker-file effect. Each input was scored with both intact and withheld listings. Seven withheld paths hit the omitted helper; five never needed it and remained decidable. Labels and listing hashes were frozen before inference. No source, native trace, marker result, or reference label was included in the model's request.
+
+| Measure | Development suite | Fresh held-out suite |
+| --- | ---: | ---: |
+| Correct findings | 24/24 | 24/24 |
+| Correct findings with exact citations | 20/24 | 17/24 |
+| Blocked paths with `unknown` and exact blocker citation | 7/7 | 7/7 |
+| Definite guesses on blocked paths | 0/7 | 0/7 |
+| Missing or invalid model claims | 0/24 | 0/24 |
+| Wall-clock inference | 301.68 s | 320.09 s |
+
+Both runs used the base Qwen3.5-4B Q4_K_M GGUF with no adapters, `llama.cpp` b12977 on Radeon 680M Vulkan, a 4,096-token context, a 384-token output cap, temperature 0, seed 42, and reasoning off. The offline verifier agreed with all 24 held-out reference labels and citations. The model identified every terminal site but missed the required final branch address in seven cases. This tests the model's interpretation of verifier-produced evidence, not standalone binary analysis, real malware, or generalisation beyond the small set of authored programs. The earlier reviewer was not run on this holdout.
+
+Holdout freeze SHA-256: `c1007d722f69bdd4c8c3307e7fef82a575287afbee89accc7a28638e3f88fc96`. The [frozen disassembly benchmark](../README.md#frozen-disassembly-benchmark) documents the command and label contract. The holdout's source, listings, and labels remain private so they can support further held-out comparisons.
+
 ## Proposed test set
 
 | Primary category | Tasks |
