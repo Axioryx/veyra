@@ -160,6 +160,28 @@ GDB steps only the bundled integer helpers, bounded to 64 instructions including
 
 Expect 672 training and 96 validation conversations. Attach only this ZIP to a fresh private notebook, using the current `training/veyra_branch_colab.ipynb`. Version 3 uses a separate `execution-qlora-v3` checkpoint directory. Start from the pinned base, not the prior adapter. Two epochs give 336 updates, so comparison to the expanded run changes both supervision and training budget. Evaluate with unchanged raw and missing-helper prompts, not the training traces.
 
+### Register transitions (v4)
+
+Use the [state benchmark capture](PROTOCOL.md#state-tracking) as an exclusion set, not a
+training source. The builder compiles 16 separate benign programs for Windows x64. It checks
+GDB register writes, returns, control flow and file markers against independent arithmetic
+and branch references. It rejects reused helper listings, binaries, family names and duplicate
+normalised prompts. This does not exclude shared instructions or similar program logic.
+
+```sh
+uv run --locked veyra dataset build-transitions data/state-sft-v4 --holdout data/state/capture.json
+uv run --locked veyra train validate-transitions data/state-sft-v4 --holdout data/state/capture.json
+```
+
+Each build runs six inputs and yields four tasks per input: an individual operation with its
+starting operands, a short prefix, a complete single-input listing, and a missing-helper
+control. Keep `observations.json` local. Only attach the generated `veyra_branch_colab_inputs.zip`
+to the [private training notebook](../training/veyra_branch_colab.ipynb). Fourteen training
+families and two validation families give 672 and 96 conversations. Start a **new** run from
+the pinned base, not a v3 checkpoint. Two epochs give 336 updates, matching v3's update count
+but not its token count or training distribution. Re-evaluate both isolated and complete
+tasks locally, including fresh families not used to design the training mix.
+
 ## Execution v3 on Vulkan
 
 **Better at withholding claims, worse at computing values.** On eight inputs with the required helper removed, v3 abstained with exact citations and no unsupported intermediate values every time. On the complete listings, it computed only one of twenty comparison values correctly. We would not replace the static verifier with this adapter.

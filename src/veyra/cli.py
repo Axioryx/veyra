@@ -51,6 +51,7 @@ from .state_controls import prepare_controls, run_controls, score_controls
 from .state_lab import capture_state
 from .temporal import benchmark_file
 from .training import read_plan
+from .transition_corpus import build_transitions, validate_transitions
 from .value_bench import prepare_value, run_value, score_value
 
 app = typer.Typer(no_args_is_help=True, help='Local, read-only defensive research.')
@@ -274,6 +275,20 @@ def export_dataset(output: Path, db: Db = DEFAULT_DB):
 def validate_dataset(path: Path):
     """Validate sanitized examples and check the group split."""
     emit(dataset.validate(path))
+
+
+@datasets.command('build-transitions')
+@guard
+def build_transition_data(output: Path, holdout: Annotated[Path, typer.Option()]):
+    """Capture the bundled v4 programs and exclude frozen state benchmark tasks."""
+    emit(build_transitions(output, holdout))
+
+
+@train.command('validate-transitions')
+@guard
+def validate_transition_data(path: Path, holdout: Annotated[Path, typer.Option()]):
+    """Reconstruct transition labels offline and check the upload ZIP."""
+    emit(validate_transitions(path, holdout))
 
 
 @datasets.command('build-branches')
