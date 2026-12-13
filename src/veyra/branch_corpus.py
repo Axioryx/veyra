@@ -32,6 +32,15 @@ from .branch_bench import (
     _evidence,
     _mask_transform,
 )
+from .branch_trace import (
+    CHAIN_INSTRUCTIONS,
+    TRACE_INSTRUCTIONS,
+    ChainAnswer,
+    TraceAnswer,
+    observed_steps,
+    trace_probe,
+    validate_trace,
+)
 from .evidence import read_bytes
 
 
@@ -134,11 +143,16 @@ _EXPANDED_PROGRAMS = (
     _Program('asymmetric-fold', 'input % 11 < 4 ? 31 - input / 3 : (input % 11) * 3', 'jne', 21,
              False, ((62, 79), (40, 35)), 'validation'),
 )
-_PROGRAM_SPLITS = {program.name: program.split for program in (*_PROGRAMS, *_EXPANDED_PROGRAMS)}
+_BY_FAMILY = {program.name: program for program in (*_PROGRAMS, *_EXPANDED_PROGRAMS)}
 _INSN = re.compile(r'^\s*([0-9a-f]+):\s+(\w+)\s*(.*)$')
 _REGISTER = re.compile(r'^(e[a-z0-9]+|r[89]d|r1[0-5]d),0x[0-9a-f]+$')
 _LIMIT = 2 * 1024 * 1024
-CorpusProfile = Literal['branch', 'grounded', 'expanded']
+CorpusProfile = Literal['branch', 'grounded', 'expanded', 'execution']
+_VERIFIERS = {
+    1: 'native-gdb-branch-and-file',
+    2: 'native-gdb-helper-branch-and-file',
+    3: 'native-gdb-registers-returns-branch-and-file',
+}
 _VALUE_INSTRUCTIONS = (
     'Read the Intel-syntax disassembly only. An input enters process_input in ECX. Track the '
     'signed 32-bit value returned in EAX by transform_input and the computed register operand '
@@ -183,9 +197,9 @@ class _SplitManifest(_Row):
 
 
 class _CorpusManifest(_Row):
-    version: Literal[1, 2]
+    version: Literal[1, 2, 3]
     source: Literal['bundled-benign-programs']
-    verification: Literal['native-gdb-branch-and-file', 'native-gdb-helper-branch-and-file']
+    verification: str
     toolchain: str
     debugger: str
     holdout_sha256: _Digest
@@ -196,7 +210,7 @@ class _CorpusManifest(_Row):
 
 def _observe_branch(
     gdb: Path, binary: Path, cwd: Path, value: int, assembly: str, mnemonic: str,
-    *, observe_report_return: bool = False,
+    *, observe_report_return: bool = False, trace: bool = False,
 ) -> dict:
     blocks = _blocks(assembly)
     lines = blocks['should_report']
@@ -209,6 +223,8 @@ def _observe_branch(
                   if call[2] == 'call' and call[3].endswith(f'<{symbol}>'))
         return int(after[1], 16) - caller_base
 
+    observe_report_return = observe_report_return or trace
+    helper_probe = trace_probe(blocks['transform_input']) if trace else ()
     report_probe = (
         f'tbreak *((char *)&process_input + {return_offset("should_report")})', 'continue',
         'printf "VEYRA_REPORT_RETURN %d\\n", (int)$eax',
@@ -230,7 +246,7 @@ def _observe_branch(
     cwd.mkdir()
     script = cwd / 'branch.gdb'
     script.write_text('\n'.join((
-        'set pagination off', 'start',
+        'set pagination off', 'start', *helper_probe,
         f'tbreak *((char *)&process_input + {return_offset("transform_input")})', 'continue',
         'printf "VEYRA_HELPER %d\\n", (int)$eax',
         'set $fn = (char *)&should_report',
@@ -255,6 +271,8 @@ def _observe_branch(
                 'taken': next_pc == target_offset, 'outcome': _report_outcome(cwd)}
     if observe_report_return:
         observed['report_return'] = int(found[4][1])
+    if trace:
+        observed['steps'] = observed_steps(blocks['transform_input'], raw)
     return observed
 
 
@@ -271,7 +289,7 @@ def _example(family, digest, variant, ident, disassembly, predictions, citation)
     cmp_address, jump_address, jump_mnemonic = citation
     answer = BranchAnswer(
         id=ident, cmp_address=cmp_address, jump_address=jump_address, jump_mnemonic=jump_mnemonic,
-        predictions=[{k: v for k, v in item.items() if k != 'helper_return'}
+        predictions=[{key: item[key] for key in ('input', 'operand', 'taken', 'outcome')}
                      for item in predictions],
     )
     return _row(family, digest, variant, ident, disassembly, predictions, answer, INSTRUCTIONS)
@@ -280,13 +298,24 @@ def _example(family, digest, variant, ident, disassembly, predictions, citation)
 def _grounded_rows(family, digest, variant, index, evidence, predictions, citation):
     abstain = [{'input': row['input'], 'operand': None, 'taken': None, 'outcome': 'abstain'}
                for row in predictions]
-    masked = _example(family, digest, variant, f'branch-{index + 1:02d}',
-                      _mask_transform(evidence), abstain, citation)
+    yield _example(family, digest, variant, f'branch-{index + 1:02d}',
+                   _mask_transform(evidence), abstain, citation)
     ident = f'branch-{index + 2:02d}'
+    if 'steps' in predictions[0]:
+        chain = ChainAnswer(id=ident, predictions=[
+            {k: v for k, v in row.items() if k != 'steps'} for row in predictions
+        ])
+        yield _row(family, digest, variant, ident, evidence, predictions, chain, CHAIN_INSTRUCTIONS)
+        ident = f'branch-{index + 3:02d}'
+        trace = TraceAnswer(id=ident, predictions=[
+            {'input': row['input'], 'steps': row['steps']} for row in predictions
+        ])
+        yield _row(family, digest, variant, ident, evidence.split('\n\n')[1], predictions,
+                   trace, TRACE_INSTRUCTIONS)
+        return
     value = _ValueAnswer(id=ident, predictions=[
         {key: row[key] for key in ('input', 'helper_return', 'operand')} for row in predictions
     ])
-    yield masked
     yield _row(family, digest, variant, ident, evidence, predictions, value, _VALUE_INSTRUCTIONS)
 
 
@@ -297,6 +326,7 @@ def _assembly_key(disassembly: str) -> str:
 def _partition(
     rows: dict[str, list[_Example]], excluded_families: set[str] | frozenset[str],
     excluded_binaries: set[str], excluded_assembly: set[str], *, grounded: bool = False,
+    execution: bool = False,
 ) -> dict:
     family_split, binary_owner = {}, {}
     seen = set()
@@ -315,13 +345,19 @@ def _partition(
                 raise ValueError('A program family crosses the corpus splits.')
             if binary_owner.setdefault(item.binary_sha256, family) != family:
                 raise ValueError('A binary occurs in more than one corpus family.')
-            if _PROGRAM_SPLITS.get(family) != split:
+            if family not in _BY_FAMILY or _BY_FAMILY[family].split != split:
                 raise ValueError('A corpus family is not assigned to this split.')
             system, user, assistant = item.messages
             if (system.role, user.role, assistant.role) != ('system', 'user', 'assistant'):
                 raise ValueError('Every example needs system, user and assistant messages.')
             task = _Prompt.model_validate_json(user.content)
-            if system.content == _VALUE_INSTRUCTIONS and grounded:
+            if execution and system.content == TRACE_INSTRUCTIONS:
+                kind = 'trace'
+                answer = TraceAnswer.model_validate_json(assistant.content)
+            elif execution and system.content == CHAIN_INSTRUCTIONS:
+                kind = 'value'
+                answer = ChainAnswer.model_validate_json(assistant.content)
+            elif system.content == _VALUE_INSTRUCTIONS and grounded and not execution:
                 kind = 'value'
                 answer = _ValueAnswer.model_validate_json(assistant.content)
             elif system.content == INSTRUCTIONS:
@@ -366,9 +402,12 @@ def _partition(
             seen.add(fingerprint)
             families.add(family)
         if grounded:
-            for group in groups.values():
-                if group.keys() != {'full', 'masked', 'value'}:
-                    raise ValueError('Grounded examples require full, masked and value targets.')
+            required = {'full', 'masked', 'value'}
+            if execution:
+                required.add('trace')
+            for (family, *_), group in groups.items():
+                if group.keys() != required:
+                    raise ValueError('Missing matched branch corpus targets.')
                 full, branch = group['full']
                 masked, abstain = group['masked']
                 value, tracked = group['value']
@@ -380,8 +419,30 @@ def _partition(
                 if any(row.helper_return != row.operand or row.operand != operands[row.input]
                        for row in tracked.predictions):
                     raise ValueError('Intermediate values disagree with the branch labels.')
+                if execution:
+                    helper, trace = group['trace']
+                    if helper != full.split('\n\n')[1]:
+                        raise ValueError('Trace must use the exact visible helper.')
+                    validate_trace(helper, trace, operands)
+                    _validate_chain(_BY_FAMILY[family], tracked, branch)
         specs[split] = {'rows': len(items), 'families': sorted(families)}
     return specs
+
+
+def _validate_chain(program: _Program, chain: ChainAnswer, branch: BranchAnswer) -> None:
+    by_input = {row.input: row for row in branch.predictions}
+    for row in chain.predictions:
+        direct = by_input[row.input]
+        taken = {
+            'jl': row.operand < program.threshold,
+            'jbe': (row.operand & 0xffffffff) <= (program.threshold & 0xffffffff),
+            'jne': row.operand != program.threshold,
+        }[program.mnemonic]
+        if (branch.jump_mnemonic != program.mnemonic or row.taken != taken
+                or row.taken != direct.taken or row.outcome != direct.outcome
+                or row.report_return != int(taken == program.taken_writes)
+                or (row.outcome == 'write') != bool(row.report_return)):
+            raise ValueError('Observed return, branch and file outcome disagree.')
 
 
 def _exclusions(path, manifest):
@@ -395,7 +456,7 @@ def _exclusions(path, manifest):
 
 
 def _capture_program(program: _Program, gcc: Path, objdump: Path, gdb: Path, root: Path,
-                     excluded_binaries: set[str]):
+                     excluded_binaries: set[str], *, execution: bool):
     all_inputs = tuple(value for pair in program.pairs for value in pair)
     source = _branch_source(program.mnemonic, program.threshold, program.expression,
                             program.taken_writes)
@@ -409,7 +470,7 @@ def _capture_program(program: _Program, gcc: Path, objdump: Path, gdb: Path, roo
         for pair in program.pairs:
             predictions = [
                 _observe_branch(gdb, binary, binary.parent / f'run-{value}', value,
-                                assembly, program.mnemonic)
+                                assembly, program.mnemonic, trace=execution)
                 for value in (pair if variant == 'o0' else pair[::-1])
             ]
             if {row['outcome'] for row in predictions} != {'write', 'no_write'}:
@@ -430,7 +491,8 @@ def build_branch_corpus(
     if gdb is None:
         raise ValueError('Building the branch corpus requires GNU GDB on PATH.')
     grounded = profile != 'branch'
-    programs = (*_PROGRAMS, *_EXPANDED_PROGRAMS) if profile == 'expanded' else _PROGRAMS
+    execution = profile == 'execution'
+    programs = (*_PROGRAMS, *_EXPANDED_PROGRAMS) if profile in ('expanded', 'execution') else _PROGRAMS
     if any(program.name in excluded_families for program in programs):
         raise ValueError('A corpus family overlaps the frozen holdout.')
     rows = {'train': [], 'validation': []}
@@ -443,7 +505,8 @@ def build_branch_corpus(
             raise ValueError('Building the branch corpus requires GNU GDB.')
 
         def capture(program):
-            return _capture_program(program, gcc, objdump, gdb, root, excluded_binaries)
+            return _capture_program(program, gcc, objdump, gdb, root, excluded_binaries,
+                                    execution=execution)
 
         # Separate build/run directories and bounded concurrency; keep JSONL in fixture order.
         with ThreadPoolExecutor(max_workers=4) as workers:
@@ -457,16 +520,16 @@ def build_branch_corpus(
                         items.extend(_grounded_rows(program.name, digest, variant, index,
                                                     evidence, predictions, citation))
     specs = _partition(rows, excluded_families, excluded_binaries, excluded_assembly,
-                       grounded=grounded)
+                       grounded=grounded, execution=execution)
     output.mkdir(parents=True, exist_ok=False)
     for split, items in rows.items():
         payload = ''.join(row.model_dump_json() + '\n' for row in items).encode('utf-8')
         with (output / f'{split}.jsonl').open('xb') as stream:
             stream.write(payload)
         specs[split]['sha256'] = hashlib.sha256(payload).hexdigest()
-    verification = 'native-gdb-helper-branch-and-file' if grounded else 'native-gdb-branch-and-file'
-    metadata = _CorpusManifest(version=2 if grounded else 1, source='bundled-benign-programs',
-                               verification=verification, toolchain=toolchain,
+    version = 3 if execution else 2 if grounded else 1
+    metadata = _CorpusManifest(version=version, source='bundled-benign-programs',
+                               verification=_VERIFIERS[version], toolchain=toolchain,
                                debugger=debugger, holdout_sha256=freeze.bundle_sha256,
                                holdout_challenge=freeze.challenge, **specs)
     with (output / 'manifest.json').open('x', encoding='utf-8', newline='\n') as stream:
@@ -488,12 +551,11 @@ def validate_branch_corpus(output: Path, holdout: Path, manifest: Path) -> dict:
         if hashlib.sha256(payload).hexdigest() != getattr(metadata, split).sha256:
             raise ValueError(f'Branch corpus file digest mismatch: {split}.')
         rows[split] = [_Example.model_validate_json(line) for line in payload.splitlines()]
-    grounded = metadata.version == 2
-    verification = 'native-gdb-helper-branch-and-file' if grounded else 'native-gdb-branch-and-file'
-    if metadata.verification != verification:
+    if metadata.verification != _VERIFIERS[metadata.version]:
         raise ValueError('Corpus evidence provenance does not match its schema version.')
     for split, spec in _partition(rows, excluded_families, excluded_binaries,
-                                  excluded_assembly, grounded=grounded).items():
+                                  excluded_assembly, grounded=metadata.version >= 2,
+                                  execution=metadata.version == 3).items():
         expected = getattr(metadata, split)
         if (spec['rows'], spec['families']) != (expected.rows, expected.families):
             raise ValueError(f'Branch corpus manifest counts do not match: {split}.')

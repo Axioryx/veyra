@@ -146,6 +146,20 @@ Open [the notebook in Colab](https://colab.research.google.com/github/Axioryx/ve
 
 For Kaggle, import the [same notebook](../training/veyra_branch_colab.ipynb) into a **private** notebook and attach the ZIP as a **private** dataset. Select the available T4 accelerator and enable Internet so the notebook can install its pinned dependencies and fetch the pinned base. Run from the first cell so only one GPU is visible to training, even when the session offers two. The adapter ZIP and recent checkpoints appear in `/kaggle/working`; preserve the private notebook output or download the checkpoint before ending the session. The free GPU quota is account-dependent.
 
+### Execution reasoning corpus
+
+Use `--profile execution` for the same expanded families with four targets per input pair. Keep the two outcome views (visible and missing helper). The third view follows both helper returns through the comparison, branch and observed file outcome. The fourth shows only `transform_input` and asks for the executed instruction addresses and signed register values. Stack operations, comparisons and jumps carry `null` rather than invented values. RET records EAX.
+
+```sh
+uv run --locked veyra dataset build-branches data/branch-sft-execution --profile execution --holdout data/branch-holdout/bundle.json --manifest data/branch-holdout/freeze.json
+uv run --locked veyra train validate-branches data/branch-sft-execution --config configs/branch-training.json --holdout data/branch-holdout/bundle.json --manifest data/branch-holdout/freeze.json
+uv run --locked python -m zipfile -c data/branch-sft-execution/veyra_branch_colab_inputs.zip data/branch-sft-execution/manifest.json data/branch-sft-execution/train.jsonl data/branch-sft-execution/validation.jsonl
+```
+
+GDB steps only the bundled integer helpers, bounded to 64 instructions including the return. The corpus keeps the destination value, not raw debugger logs. Generation checks the trace against the caller's observed EAX, the comparison register, the fixture's signed or unsigned predicate, the observed next instruction and the file marker. Offline validation checks digests and consistency, not a second native execution.
+
+Expect 672 training and 96 validation conversations. Attach only this ZIP to a fresh private notebook, using the current `training/veyra_branch_colab.ipynb`. Version 3 uses a separate `execution-qlora-v3` checkpoint directory. Start from the pinned base, not the prior adapter. Two epochs give 336 updates, so comparison to the expanded run changes both supervision and training budget. Evaluate with unchanged raw and missing-helper prompts, not the training traces.
+
 ## Expanded adapter on Vulkan
 
 We trained a rank-16 QLoRA adapter on Kaggle for two epochs (504 training examples, 72 validation examples, 252 optimiser updates). Mean training loss was 0.06595; validation loss was 0.10593. Neither is a measure of held-out program understanding.

@@ -3,6 +3,7 @@ import json
 import pytest
 
 from veyra.branch_corpus import _assembly_key, _example, _grounded_rows, _partition
+from veyra.branch_trace import observed_steps
 
 
 def _row(family='weighted-product', digest='a' * 64, *, wrong_citation=False):
@@ -90,3 +91,62 @@ def test_grounded_variants_hide_only_the_helper_and_keep_visible_citations():
     train[2].messages[2].content = json.dumps(wrong)
     with pytest.raises(ValueError, match='Intermediate values disagree'):
         _partition({'train': train, 'validation': val}, set(), set(), set(), grounded=True)
+
+
+def test_register_trace_keeps_only_signed_destination_and_skips_untaken_path():
+    lines = [
+        '0000000140000100 <transform_input>:',
+        '140000100: mov eax,ecx',
+        '140000102: test eax,eax',
+        '140000104: jne 140000109 <transform_input+0x9>',
+        '140000106: mov eax,0x2',
+        '140000109: imul rdx,rdx,0x10',
+        '14000010d: ret',
+    ]
+    raw = (
+        b'VEYRA_STEP 0 4294967295 9 111 33 44\r\n'
+        b'VEYRA_STEP 2 4294967295 9 111 33 44\r\n'
+        b'VEYRA_STEP 4 4294967295 9 111 33 44\r\n'
+        b'VEYRA_STEP 9 4294967295 9 8589934592 33 44\r\n'
+        b'VEYRA_RET 13 -1\r\n'
+    )
+    assert observed_steps(lines, raw) == [
+        ('@100', -1), ('@102', None), ('@104', None), ('@109', 8589934592), ('@10d', -1),
+    ]
+
+
+def _execution_rows():
+    evidence = (
+        '@100 <process_input>:\n@100: call @110 <transform_input>\n\n'
+        '@110 <transform_input>:\n@110: mov eax,ecx\n@112: ret\n\n'
+        '@120 <should_report>:\n@120: cmp eax,0xa\n@122: jl @12a'
+    )
+    observations = [
+        {'input': x, 'steps': [('@110', x), ('@112', x)], 'helper_return': x,
+         'operand': x, 'taken': x < 10, 'report_return': int(x < 10),
+         'outcome': 'write' if x < 10 else 'no_write'} for x in (9, 10)
+    ]
+    citation = ('@120', '@122', 'jl')
+    args = ('weighted-product', 'a' * 64, 'o0')
+    return [_example(*args, 'branch-01', evidence, observations, citation),
+            *_grounded_rows(*args, 1, evidence, observations, citation)]
+
+
+@pytest.mark.parametrize(('index', 'bad', 'error'), [
+    (3, {'steps': [['@112', 9]]}, 'trace path'),
+    (3, {'steps': [['@110', 9]]}, 'Incomplete'),
+    (3, {'steps': [['@110', 9], ['@112', 10]]}, 'Trace return'),
+    (2, {'report_return': 0}, 'branch and file'),
+    (2, {'taken': False}, 'branch and file'),
+])
+def test_execution_targets_reject_skipped_steps_and_inconsistent_chain(index, bad, error):
+    rows = _execution_rows()
+    _partition({'train': rows}, set(), set(), set(), grounded=True, execution=True)
+    assert all('steps' not in row.messages[1].content for row in rows)
+    assert 'should_report' not in rows[3].messages[1].content
+    label = rows[index].messages[2]
+    payload = json.loads(label.content)
+    payload['predictions'][0].update(bad)
+    label.content = json.dumps(payload)
+    with pytest.raises(ValueError, match=error):
+        _partition({'train': rows}, set(), set(), set(), grounded=True, execution=True)
