@@ -146,6 +146,45 @@ Open [the notebook in Colab](https://colab.research.google.com/github/Axioryx/ve
 
 For Kaggle, import the [same notebook](../training/veyra_branch_colab.ipynb) into a **private** notebook and attach the ZIP as a **private** dataset. Select the available T4 accelerator and enable Internet so the notebook can install its pinned dependencies and fetch the pinned base. Run from the first cell so only one GPU is visible to training, even when the session offers two. The adapter ZIP and recent checkpoints appear in `/kaggle/working`; preserve the private notebook output or download the checkpoint before ending the session. The free GPU quota is account-dependent.
 
+## Expanded adapter on Vulkan
+
+We trained a rank-16 QLoRA adapter on Kaggle for two epochs (504 training examples, 72 validation examples, 252 optimiser updates). Mean training loss was 0.06595; validation loss was 0.10593. Neither is a measure of held-out program understanding.
+
+We reran both conditions locally on Radeon Vulkan with the same frozen raw disassembly prompts. The only change was adapter scale (0 or 1). No static assistance, native observations, tool calls or previous answers were provided. The first holdout has three benign families, two builds per family and two inputs per build.
+
+| Main holdout | Qwen3.5-4B | With expanded adapter |
+| --- | ---: | ---: |
+| Correct file outcomes | 1/12 | 6/12 |
+| Correct comparison operands | 2/12 | 2/12 |
+| Correct jump directions | 7/12 | 6/12 |
+| Correct citations | 5/6 builds | 6/6 builds |
+| Fully supported predictions | 0/12 | 2/12 |
+| Outcome abstentions | 10/12 | 0/12 |
+| Wall time, one pass | 273 s | 229 s |
+
+The adapter answered more often but still fell below the larger-input rule (8/12 outcomes). It did not improve operand accuracy. Two fully supported predictions are too few to establish generalisation.
+
+### Missing evidence
+
+A separate two-family holdout paired eight inputs with and without the required helper. Withholding the helper changes what can be known, not the correct instruction addresses.
+
+| Paired holdout | Qwen3.5-4B | With expanded adapter |
+| --- | ---: | ---: |
+| Correct outcomes with helper | 0/8 | 4/8 |
+| Fully supported with helper | 0/8 | 1/8 |
+| Abstained on outcome without helper | 8/8 | 6/8 |
+| Grounded abstentions without helper | 0/8 | 6/8 |
+| Both views fully correct | 0/8 | 1/8 |
+
+The baseline abstained on the outcome but invented intermediate values on all eight missing-helper inputs. The adapter left those values unknown and cited the branch on six, but made definite unsupported predictions on two. The next experiment targets intermediate register values and the caller's use of the return.
+
+**Reproduction settings:** Qwen/Qwen3.5-4B revision `851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a`, Q4_K_M inference base, F32 LoRA conversion, llama.cpp b12977, 33/33 layers offloaded, context 4096, output limit 384, temperature 0, seed 42, reasoning off. Use the private and paired commands above without assistance flags. The private prompts, answer keys and weights are not published. The baseline below used CPU and is not the control for this comparison.
+
+- Base GGUF SHA-256: `217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14`
+- Adapter GGUF SHA-256: `b286e3266532177b43aeedb3bc32f87e1b84cc4ac48590f7aea651e97efeecab`
+- Main bundle SHA-256: `4f40c05fe93537750d788a111906b29b4c104a33bed1ab8ad74200ceaabbb0c5`
+- Paired bundle SHA-256: `92f283baf148de9e8b8310f66c43af44bc10047ac48ef6636803cf1ad8257ee7`
+
 ## Adapter pilots
 
 Two one-epoch QLoRA runs started from the same Qwen3.5-4B checkpoint. The `branch` run used 32 training conversations and 8 optimizer steps. The `grounded` run used 96 training conversations and 24 steps. Both used the same families, with separate validation families. We compared both adapters to untuned Qwen3.5-4B on byte-identical frozen disassembly prompts, using the same Q4_K_M base and decoding settings. These are aggregate results for 12 inputs from three benign, locally held-out program families.
