@@ -160,6 +160,34 @@ GDB steps only the bundled integer helpers, bounded to 64 instructions including
 
 Expect 672 training and 96 validation conversations. Attach only this ZIP to a fresh private notebook, using the current `training/veyra_branch_colab.ipynb`. Version 3 uses a separate `execution-qlora-v3` checkpoint directory. Start from the pinned base, not the prior adapter. Two epochs give 336 updates, so comparison to the expanded run changes both supervision and training budget. Evaluate with unchanged raw and missing-helper prompts, not the training traces.
 
+## Execution v3 on Vulkan
+
+**Better at withholding claims, worse at computing values.** On eight inputs with the required helper removed, v3 abstained with exact citations and no unsupported intermediate values every time. On the complete listings, it computed only one of twenty comparison values correctly. We would not replace the static verifier with this adapter.
+
+The table pools the 12 main inputs and the eight **visible** inputs of the second holdout. These are five benign families, ten builds and ten distinct family/input combinations compiled at both `-O0` and `-O2`. The eight missing-helper cases are additional views, not eight more programs. “Supported” requires the correct file outcome, computed operand, jump direction and exact instruction citations together.
+
+| Check | Qwen3.5-4B | Expanded v2 | Execution v3 | Static only | Static help → v3 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Correct file outcomes | 1/20 | 10/20 | 6/20 | 20/20 | 18/20 |
+| Correct comparison operands | 2/20 | 3/20 | 1/20 | 20/20 | 20/20 |
+| Correct jump directions | 11/20 | 10/20 | 8/20 | 20/20 | 20/20 |
+| Exact citations per build | 9/10 | 10/10 | 10/10 | 10/10 | 10/10 |
+| Fully supported, main | 0/12 | 2/12 | 1/12 | 12/12 | 10/12 |
+| Fully supported, second visible | 0/8 | 1/8 | 0/8 | 8/8 | 8/8 |
+| Outcome correct under both optimisations | 0/10 | 0/10 | 0/10 | 10/10 | 8/10 |
+| Grounded abstention, helper missing | 0/8 | 6/8 | 8/8 | 8/8 | 8/8 |
+| Both visible and missing views fully correct | 0/8 | 1/8 | 0/8 | 8/8 | 8/8 |
+
+A rule predicting a write for the larger input gets 12/20. Qwen abstained on 18 complete cases; both adapters attempted all 20. V3 got 0/10 file outcomes right at `-O0` and 6/10 at `-O2`. Input order also varies across builds, so these numbers do not isolate a compiler effect.
+
+**Method.** V3 started from the original base, not v2. It trained on the [execution corpus](#execution-reasoning-corpus) for 336 updates. Its validation loss of 0.08993 is not directly comparable to v2's: the targets and update count changed. We ran v3 locally with the [same Vulkan settings and freezes](#expanded-adapter-on-vulkan) and re-scored saved Vulkan answers for Qwen and v2 after verifying input, model and adapter hashes. No native labels or runtimes were supplied to the models. The v3 F32 adapter GGUF SHA-256 is `f54766786769a6f7cba9dbf5bd324e80fd810bc23ba7ecdc883a097b94b1a47a`.
+
+**What the controls know.** Static only uses `verify_paths` for the operand, direction and caller edge, with the unique adjacent CMP and conditional jump in `should_report` as citations even when the helper is missing. An unresolved path produces an abstention. Static help uses `--successor-assist`: it gives v3 the computed operand, direction and callee return where available, but not the caller outcome or citations. Thus its 20/20 operand score measures use of supplied values, not learned arithmetic. It lost two correct outcomes versus following the caller deterministically. These fixtures are within the verifier's supported subset; a perfect baseline leaves no room for a gain.
+
+**Exploratory fallback check.** On the separate [cross-function holdout](PROTOCOL.md#frozen-cross-function-holdout), we kept static predictions except where the verifier stopped on an unsupported instruction. We sent only those two original listings (four paths from one family) to v3 in direct mode. It recovered no complete paths, gave three incorrect answerable final values and guessed on the one blocked path. The combined result stayed at 36/40. This is a diagnostic of a known limitation, not a fresh independent test.
+
+**Next control.** Vary input order independently of optimisation and include same-outcome pairs. Score the first incorrect register update against native observations on new families. Separate unavailable evidence from unsupported instructions, and count both recovered paths and new unsupported claims. The private labels and adapters prevent independent reproduction of these exact numbers.
+
 ## Expanded adapter on Vulkan
 
 We trained a rank-16 QLoRA adapter on Kaggle for two epochs (504 training examples, 72 validation examples, 252 optimiser updates). Mean training loss was 0.06595; validation loss was 0.10593. Neither is a measure of held-out program understanding.

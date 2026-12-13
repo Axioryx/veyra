@@ -107,7 +107,7 @@ The [disassembly-only branch benchmark](evaluation/BRANCH.md) withholds every ru
 
 The [branch training workflow](evaluation/BRANCH.md#build-a-supervised-branch-corpus) supports Kaggle and Colab. The expanded bundle contains 504 training and 72 validation examples. The private cross-function holdout is not part of the bundle.
 
-[Expanded adapter vs untuned Qwen on Vulkan](evaluation/BRANCH.md#expanded-adapter-on-vulkan): fully supported predictions rose from 0/12 to 2/12 and grounded abstentions from 0/8 to 6/8. Both models computed only 2/12 comparison values correctly. These are small, controlled experiments, not evidence of general malware comprehension.
+[Execution v3, Expanded v2 and Qwen vs static analysis](evaluation/BRANCH.md#execution-v3-on-vulkan): v3 correctly withheld unsupported claims on 8/8 missing-helper cases, but fully supported only 1/20 complete inputs. Static analysis alone solved 20/20 in this controlled subset; giving v3 static intermediate values yielded 18/20. These are not general malware-comprehension results.
 
 ## Layout and checks
 
