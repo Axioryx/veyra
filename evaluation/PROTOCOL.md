@@ -79,6 +79,30 @@ Earlier paired runs included disassembly: `evidence` showed separate call and re
 
 This is a public diagnostic, not an independently reviewed holdout. It does not measure malware analysis. Do not train on these programs or count related views as independent samples.
 
+## Frozen cross-function holdout
+
+**31 of 40 cases were fully correct.** On 10 new benign Windows x64 program families, the untuned model interpreted one static path at a time. It gave the correct final value on 26 of 30 answerable paths and abstained on all 10 paths that needed a missing helper. An abstention alone does not earn full credit: the first helper's return and the selected route still matter.
+
+| Evidence available | Cases | Exact on all four fields | Correct final value or abstention |
+| --- | ---: | ---: | ---: |
+| Intact listing | 20 | 15 | 17 |
+| Omitted helper not needed | 10 | 8 | 9 |
+| Omitted helper required | 10 | 8 | 10 |
+
+Both views were fully correct for 14/20 input pairs. Five of ten families were correct on all four cases. These are related views of 20 inputs, not 40 independent programs.
+
+**Where it failed.** The static verifier matched all four reference fields on 36/40 paths. It stopped at an unsupported `push rdi` in one family, before the first call on all four paths. Qwen left every field unknown on those paths, including three answerable final values. On the other 36 paths, Qwen made five errors: three wrong routes despite correct final values, one missing known intermediate return and one arithmetic error. All cases, including unsupported paths, are in the denominators.
+
+**Method.** We froze [the evaluator and prompt](https://github.com/Axioryx/veyra/tree/a12880804e2b70707084e42fd25ebdb5eac4d84c) before inference. The new families vary call order, nested dispatch, arithmetic and reuse of saved values within the same five-function task format. Each has two inputs taking opposite routes. Each input appears once intact and once with the same helper removed. We checked hand-calculated values against instrumented native runs and checked final returns against clean executables built with MinGW-w64 GCC 16.1.0 at `-O2` with sibling-call optimisation disabled. The model saw no native observations, final return, source, raw listing or paired input. Helper returns, branch decisions and the operands of the caller's final arithmetic came from static analysis.
+
+**Run.** Qwen3.5-4B Q4_K_M, no adapter, llama.cpp b12977, Radeon Vulkan, 4,096-token context, 384-token output limit, temperature 0, seed 42, reasoning off. Forty isolated requests took 519.67 seconds. The same condition scored 22/24 cases and 10/12 pairs on the six-family development pilot, where we iterated on the evidence format. The holdout is self-authored, not independently reviewed, and does not establish standalone binary comprehension or a training gain.
+
+The private sources, listings, predictions and labels stay out of training and version control. Use the public [cross-function pilot](#cross-function-pilot) to reproduce the process, not the private cases.
+
+- Challenge SHA-256: `40c6235c99a8faeb68b6d02b00463502ebbbd18ee892fdb6d559c7788bab0318`
+- Freeze manifest SHA-256: `aaa5aa6a1dc7ca4f64c9fd03a5b89c7af24c120b4c8d1e9cbef60ce4f47e1a40`
+- Model SHA-256: `217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14`
+
 ## Proposed test set
 
 | Primary category | Tasks |

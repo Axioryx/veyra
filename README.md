@@ -79,6 +79,8 @@ The private suite holds `version: 1` and a `families` array. Each family has `id
 
 Can the model follow a value through nested calls, select the right helper and combine its return with a saved value? The [paired cross-function pilot](evaluation/PROTOCOL.md#cross-function-pilot) tests this on intact Windows x64 listings and with one helper omitted. Compare direct disassembly predictions with `--evidence-assist`, which sends one static path at a time instead of the listing and withholds the final entry return. Neither mode receives runtime observations.
 
+On a [frozen 10-family holdout](evaluation/PROTOCOL.md#frozen-cross-function-holdout), untuned Qwen3.5-4B with isolated static evidence got all four fields right on **31/40 cases** and both views right on **14/20 input pairs**. Four cases exposed a verifier limitation and five more exposed model errors. This measures evidence interpretation, not a new trained checkpoint.
+
 ## Verify a branch path
 
 [Export branch prompts](evaluation/BRANCH.md#reproduce) from the bundled benign fixtures, then run:
@@ -102,6 +104,8 @@ The [Veyra-Bench pilot](evaluation/PROTOCOL.md#run-the-pilot) exports prompts fo
 The [behaviour prediction and revision pilot](evaluation/BEHAVIOUR.md) is a separate Veyra-Bench track. It measures predictions before the target run is revealed, then checks whether revisions agree with that run and cite it. It only runs bundled benign fixtures and does not expose execution to the model.
 
 The [disassembly-only branch benchmark](evaluation/BRANCH.md) withholds every run. It measures whether a model can predict a write, compute the decisive comparison operand, and cite the instructions that justify its branch decision.
+
+The [branch training workflow](evaluation/BRANCH.md#build-a-supervised-branch-corpus) supports Kaggle and Colab. The expanded bundle contains 504 training and 72 validation examples. The private cross-function holdout is not part of the bundle.
 
 ## Layout and checks
 
