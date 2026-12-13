@@ -46,6 +46,9 @@ from .disassembly_bench import freeze_disassembly, run_disassembly_benchmark
 from .disassembly_report import ReviewMode, build_disassembly_report, render_disassembly_report
 from .llm import ModelConfig
 from .program_bench import Split, export_tasks, score_program
+from .state_bench import prepare_state, run_state, score_state
+from .state_controls import prepare_controls, run_controls, score_controls
+from .state_lab import capture_state
 from .temporal import benchmark_file
 from .training import read_plan
 from .value_bench import prepare_value, run_value, score_value
@@ -60,11 +63,13 @@ behaviour_bench = typer.Typer(no_args_is_help=True)
 branch_bench = typer.Typer(no_args_is_help=True)
 cross_function_bench = typer.Typer(no_args_is_help=True)
 disassembly_bench = typer.Typer(no_args_is_help=True)
+state_bench = typer.Typer(no_args_is_help=True)
 value_bench = typer.Typer(no_args_is_help=True)
 benchmark.add_typer(behaviour_bench, name='behaviour')
 benchmark.add_typer(branch_bench, name='branch')
 benchmark.add_typer(cross_function_bench, name='cross-function')
 benchmark.add_typer(disassembly_bench, name='disassembly')
+benchmark.add_typer(state_bench, name='state')
 benchmark.add_typer(value_bench, name='value')
 train = typer.Typer(no_args_is_help=True)
 for name, commands in [('providers', providers), ('analyze', analysis), ('reports', reports),
@@ -435,6 +440,59 @@ def inspect_branch_operands(
         branch_jumps if with_direction else branch_operands
     )
     _write_benchmark_json(output, evidence(prompts))
+
+
+@state_bench.command('capture')
+@guard
+def capture_states(output: Path):
+    """Record native register writes from bundled Windows x64 arithmetic fixtures."""
+    _write_benchmark_json(output, capture_state())
+
+
+@state_bench.command('prepare')
+@guard
+def prepare_states(capture: Path, output: Path):
+    """Freeze two input orders per build plus a withheld-helper control."""
+    _write_benchmark_json(output, prepare_state(capture))
+
+
+@state_bench.command('run')
+@guard
+def run_states(prompts: Path, output: Path):
+    """Predict registers and branch effects on a loopback inference server."""
+    if output.exists():
+        raise FileExistsError(output)
+    _write_benchmark_json(output, asyncio.run(run_state(prompts, model_config())))
+
+
+@state_bench.command('score')
+@guard
+def score_states(capture: Path, predictions: Path):
+    """Locate the first divergent register, then score outcomes and uncertainty."""
+    emit(score_state(capture, predictions))
+
+
+@state_bench.command('prepare-controls')
+@guard
+def prepare_state_controls(capture: Path, output: Path):
+    """Separate inputs and construct one-step tasks with observed source operands."""
+    _write_benchmark_json(output, prepare_controls(capture))
+
+
+@state_bench.command('run-controls')
+@guard
+def run_state_controls(prompts: Path, output: Path):
+    """Run independent single-input and isolated instruction requests on loopback."""
+    if output.exists():
+        raise FileExistsError(output)
+    _write_benchmark_json(output, asyncio.run(run_controls(prompts, model_config())))
+
+
+@state_bench.command('score-controls')
+@guard
+def score_state_controls(capture: Path, paired: Path, predictions: Path):
+    """Compare with paired answers and audit EAX/RET contradictions without rewriting them."""
+    emit(score_controls(capture, paired, predictions))
 
 
 @cross_function_bench.command('capture')

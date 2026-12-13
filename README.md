@@ -95,6 +95,11 @@ Add `--explain` to request a [checked explanation from a local model](evaluation
 
 ## Training and evaluation
 
+[State tracking on Vulkan](evaluation/PROTOCOL.md#state-tracking) compares paired and single
+inputs with isolated instructions. V3 got 55/70 register writes right given observed source
+values and 30/70 from single-input listings. Only 1/16 complete paths was correct. The
+benchmark includes native capture, first-error analysis and a return-consistency check.
+
 Export only emits CC0 evidence from analyst-reviewed cases. It strips raw indicator values, source IDs, absolute timestamps, reviewer notes and model prose. It produces a JSONL `messages` column readable by Hugging Face Datasets, plus separate group and split metadata. Treat relative event timing as potentially sensitive. Inspect the file before sharing it. `veyra train validate DATASET --config configs/training.json` checks the plan and requires both splits to contain valid, disjoint groups. This does not start training; the single-case smoke fixture is deliberately too small to satisfy that gate.
 
 The temporal benchmark uses independently labelled case windows. It scores a defensive rule against later endpoint corroboration, not the discovery or prediction of attack methods. Re-run it with `--format markdown` for a shareable scorecard. Do not use the synthetic fixture to make claims about a model or live defence performance.

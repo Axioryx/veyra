@@ -44,6 +44,112 @@ On a second, separately authored six-family holdout, an unsupported `jns` instru
 
 On the unchanged 24 cases, the offline verifier and the same Qwen3.5-4B Vulkan evidence reviewer both improved from 21 to 24 correct findings and from 20 to 24 findings with exact citations. Exact blocker citations improved from 6/7 to 7/7 without any guesses. Model wall time was 278.47 s before and 283.24 s after. This is a verifier change, not a result of model training. The second freeze SHA-256 is `1247c0f0ca2d58ac08480875a558b956f891ed741da3bb5104a8590944594748`.
 
+## State tracking
+
+Four new benign integer programs each have two inputs, compiled at `-O0` and `-O2`.
+Two pairs share a file outcome and two have opposite outcomes. GDB records each helper
+instruction's destination after it executes. Capture checks the return against hand-calculated
+values, the caller's comparison, the observed jump and a local file marker. Only the bundled
+sources execute. Capture requires Windows x64, MinGW-w64 GCC, GNU objdump and GDB on PATH.
+
+```sh
+uv run --locked veyra benchmark state capture data/state/capture.json
+uv run --locked veyra benchmark state prepare data/state/capture.json data/state/prompts.json
+# Start one local server per condition, with the matching adapter (omit --lora for Qwen):
+# llama-server -m MODEL.gguf --lora ADAPTER.gguf --alias qwen35-4b --device Vulkan0 -ngl 99 -c 4096 -np 1 --reasoning off --host 127.0.0.1 --port 18981 --no-ui
+export VEYRA_BACKEND=openai VEYRA_ENDPOINT=http://127.0.0.1:18981 VEYRA_MODEL=qwen35-4b
+export VEYRA_CONTEXT_LENGTH=4096 VEYRA_OUTPUT_TOKENS=384 VEYRA_TIMEOUT=180 VEYRA_TEMPERATURE=0
+uv run --locked veyra benchmark state run data/state/prompts.json data/state/base.json
+uv run --locked veyra benchmark state score data/state/capture.json data/state/base.json
+```
+
+Reuse the same prompts and change the predictions filename for each adapter. The challenge binds
+the capture, listings, input order, checkpoints and response schema. Each build has three isolated
+requests: both orders with the helper, then ascending inputs without its body. The runner derives
+register slots from the visible straight-line listing, not from native values. It sends neither
+the key nor earlier answers. `values` ends with a separate return prediction, not a register write.
+
+`complete` pools 32 input presentations of 16 native paths, **not** independent trials. `trace_exact`
+requires all register updates, `exact` also requires the return, jump and file outcome. The first
+wrong or unknown register is reported even if the final answer is right. `order_changed` compares
+all fields for the same input; `both_optimisations_exact` holds input order fixed. Per-operation
+errors can propagate from earlier steps. On 16 missing-helper inputs all three claims must be null.
+The static control scores return, direction and write once per intact path in ascending order.
+`recovered` counts correct triples only where the verifier cannot finish, `recovered_with_trace`
+also requires every register, and `wrong_fallback` counts paths with any incorrect definite claim.
+Keep this diagnostic out of training; it is not an independent malware evaluation.
+
+### State tracking controls
+
+Run the controls against the original capture and each model's paired predictions. Keep the
+same model alias, server settings and adapter as the paired run. Prepare once, then repeat the
+last two commands with new output names and matching paired files for each model.
+
+```sh
+uv run --locked veyra benchmark state prepare-controls data/state/capture.json data/state/controls.json
+uv run --locked veyra benchmark state run-controls data/state/controls.json data/state/base-controls.json
+uv run --locked veyra benchmark state score-controls data/state/capture.json data/state/base.json data/state/base-controls.json
+```
+
+Each build has two individual intact requests and two individual masked requests. The wording
+and checkpoint slots are unchanged; only one input and one prediction are allowed per request.
+Compare `single` to each paired order separately. Each condition covers the same 16 native paths.
+For masked helpers all three fields must be unknown. **The control bundle contains privileged
+intermediate data.** The runner never sends these data with the full listings.
+
+For the instruction control, each of the 70 register writes gets a separate request with just
+the instruction and its source values. These are reconstructed from the entry input, its spill
+and preceding debugger observations, never from the model's guesses. This measures local
+instruction evaluation with correct starting values, not independent tracing. `rescued` and
+`lost` compare each isolated answer with the same write in the single-input listing.
+
+`conflicts` counts definite RET predictions that disagree with the model's last EAX write;
+`unchecked` means either value was unknown. `projected_returned` and `projected_exact` show a
+counterfactual: replace only a conflicting return with the predicted signed EAX. Never fill a
+missing value, use native answers to choose a correction, or change a branch prediction. Report
+both `fixed` and `harmed`: internal agreement is not proof of correctness.
+
+### State tracking results on Vulkan
+
+**The models did better on individual operations than on complete paths.** The execution
+adapter got 55 of 70 writes right with observed source values, but only 30 from a listing with
+one input. Untuned Qwen and v3 each solved just one complete path, the same optimised
+`two-offsets` case. A complete answer requires every register write, return, jump and outcome.
+
+| Measure | Qwen3.5-4B | Expanded v2 | Execution v3 |
+| --- | ---: | ---: | ---: |
+| Register writes, ascending input pair | 19/70 | 9/70 | 34/70 |
+| Register writes, reversed input pair | 15/70 | 7/70 | 20/70 |
+| Register writes, one input | 21/70 | 12/70 | 30/70 |
+| Register writes, isolated instruction | 42/70 | 52/70 | 55/70 |
+| Isolated XOR and AND | 0/16 | 0/16 | 3/16 |
+| Complete single-input answers | 1/16 | 0/16 | 1/16 |
+| Correct abstentions, paired | 0/16 | 0/16 | 7/16 |
+| Correct abstentions, one input | 0/16 | 1/16 | 3/16 |
+
+All three models changed at least one field on every path when we reversed the input order.
+Using one input did not consistently beat both paired orders. On v3, replacing contradictory
+returns with the model's own last EAX changed the paired exact count from 0 to 2 of 32.
+It added no complete single-input answers for any model. With correct starting values all
+three models solved all eight additions and all eight multiplies, but bitwise errors persisted.
+Providing operands also changes the prompt and output format, so the difference cannot be
+attributed to error propagation alone.
+
+The static verifier solved eight of 16 paths without a model. On the eight unsupported
+paths, v2 recovered one full answer in ascending order but lost it in reverse. The other
+seven fallback attempts made incorrect claims. These controls do not show a reliable
+improvement over static analysis.
+
+We reused the same capture for all conditions. GCC 16.1.0, MinGW x64, GNU GDB 17.1;
+Qwen3.5-4B Q4_K_M, llama.cpp b12977, Radeon Vulkan, temperature 0, seed 42, reasoning off,
+4,096-token context and 384-token output cap. The three local control runs made 306 fresh
+requests; the paired scores use the earlier 72 requests. The four authored programs share a
+caller, and several instructions repeat. These results measure this diagnostic, not malware
+comprehension. The fixtures and scorer are public; the experimental adapters are not.
+
+- State challenge: `d80cd639a5a705b10ffc87a6004ec8fbb9a9fdb5d0ea5f86f5d421167315c2a9`
+- Control prompts SHA-256: use the canonical `prompts_sha256` in the saved control answers. The control challenge is `51f4beb364dd3730a0524f58767ed33875d2e21a04c36e0d836b2b30e99d427c`.
+
 ## Cross-function pilot
 
 Six bundled arithmetic programs exercise nested calls, conditional dispatch and reuse of earlier values. Each has two inputs taking opposite routes. `capture` requires Windows x64, MinGW-w64 GCC and GNU objdump on PATH. It builds clean and instrumented copies from the same source and checks their final returns agree. Only those bundled programs run. Keep the saved capture to compare models against identical instructions and native reference values; the remaining steps do not need a compiler.
