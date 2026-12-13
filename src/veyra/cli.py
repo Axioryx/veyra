@@ -35,6 +35,13 @@ from .branch_run import (
     run_jump_assisted_branch,
     run_successor_assisted_branch,
 )
+from .cross_function_bench import (
+    cross_function_evidence,
+    prepare_cross_function,
+    run_cross_function,
+    score_cross_function,
+)
+from .cross_function_lab import capture_cross_function
 from .disassembly_bench import freeze_disassembly, run_disassembly_benchmark
 from .disassembly_report import ReviewMode, build_disassembly_report, render_disassembly_report
 from .llm import ModelConfig
@@ -51,10 +58,12 @@ datasets = typer.Typer(no_args_is_help=True)
 benchmark = typer.Typer(no_args_is_help=True)
 behaviour_bench = typer.Typer(no_args_is_help=True)
 branch_bench = typer.Typer(no_args_is_help=True)
+cross_function_bench = typer.Typer(no_args_is_help=True)
 disassembly_bench = typer.Typer(no_args_is_help=True)
 value_bench = typer.Typer(no_args_is_help=True)
 benchmark.add_typer(behaviour_bench, name='behaviour')
 benchmark.add_typer(branch_bench, name='branch')
+benchmark.add_typer(cross_function_bench, name='cross-function')
 benchmark.add_typer(disassembly_bench, name='disassembly')
 benchmark.add_typer(value_bench, name='value')
 train = typer.Typer(no_args_is_help=True)
@@ -426,6 +435,52 @@ def inspect_branch_operands(
         branch_jumps if with_direction else branch_operands
     )
     _write_benchmark_json(output, evidence(prompts))
+
+
+@cross_function_bench.command('capture')
+@guard
+def capture_functions(output: Path):
+    """Build and observe the six bundled Windows x64 arithmetic programs."""
+    if output.exists():
+        raise FileExistsError(output)
+    _write_benchmark_json(output, capture_cross_function())
+
+
+@cross_function_bench.command('prepare')
+@guard
+def prepare_functions(capture: Path, output: Path):
+    """Export matched intact and missing-helper listings without traces."""
+    _write_benchmark_json(output, prepare_cross_function(capture))
+
+
+@cross_function_bench.command('evidence')
+@guard
+def inspect_function_paths(prompts: Path, output: Path):
+    """Audit static calls, branches, returns and blockers without a model."""
+    _write_benchmark_json(output, cross_function_evidence(prompts))
+
+
+@cross_function_bench.command('run')
+@guard
+def run_functions(
+    prompts: Path, output: Path,
+    evidence_assist: Annotated[bool, typer.Option(
+        help='Supply static intermediate paths but not final entry returns.',
+    )] = False,
+):
+    """Ask a loopback model for intermediate and final returns on both inputs."""
+    if output.exists():
+        raise FileExistsError(output)
+    _write_benchmark_json(output, asyncio.run(run_cross_function(
+        prompts, model_config(), evidence_assist=evidence_assist,
+    )))
+
+
+@cross_function_bench.command('score')
+@guard
+def score_functions(capture: Path, predictions: Path):
+    """Score exact paths, returns, abstention and paired correctness offline."""
+    emit(score_cross_function(capture, predictions))
 
 
 @disassembly_bench.command('freeze')

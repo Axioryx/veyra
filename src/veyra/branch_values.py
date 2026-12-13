@@ -21,9 +21,11 @@ _STACK = re.compile(r'DWORD PTR \[(rbp|rsp)([+-]0x[0-9a-f]{1,4})?\]')
 _LEA = re.compile(
     r'\[([a-z][a-z0-9]*)(?:\*([1248])|\+([a-z][a-z0-9]*)\*([1248]))?([+-]0x[0-9a-f]+)?\]'
 )
-_REGS = {name: (name, 64) for name in ('rax', 'rcx', 'rdx', 'r8', 'rbp', 'rsp')}
+_SAVED = ('rbp', 'rbx', 'rsi')
+_REGS = {name: (name, 64) for name in ('rax', 'rcx', 'rdx', 'r8', 'rsp', *_SAVED)}
 _REGS.update({name: (base, 32) for name, base in (
     ('eax', 'rax'), ('ecx', 'rcx'), ('edx', 'rdx'), ('r8d', 'r8'),
+    ('ebx', 'rbx'), ('esi', 'rsi'),
 )})
 _BINARY = {'add': add, 'sub': sub, 'and': and_, 'or': or_, 'xor': xor}
 _RELATIONS: dict[str, tuple[Callable[[int, int], bool], bool]] = {
@@ -274,18 +276,27 @@ class _Machine:
             case 'test', [dst, src] if dst == src and dst in _REGS:
                 # TEST reg,reg sets the modeled flags as CMP reg,0 does.
                 self.condition = self._read_reg(dst), 0, _width(dst)
-            case 'push', ['rbp']:
+            case 'test', ['al', mask] if _IMM.fullmatch(mask):
+                value = _number(mask)
+                if not -128 <= value <= 255:
+                    raise _Unsupported
+                self.condition = self._read_reg('eax') & value & 0xff, 0, 8
+            case 'neg', [dst] if dst in _REGS:
+                self._write(dst, -self._read_reg(dst))
+                self.condition = None
+            case 'push', [reg] if reg in _SAVED:
                 self.regs['rsp'] -= 8
-                for i in self._stack_range(self.regs['rsp'], 8):
-                    self.stack.pop(i, None)
-                    if 'rbp' in self.regs:
-                        self.stack[i] = (self.regs['rbp'] >> (8 * (i - self.regs['rsp']))) & 0xff
-            case 'pop', ['rbp']:
+                for offset, i in enumerate(self._stack_range(self.regs['rsp'], 8)):
+                    if reg in self.regs:
+                        self.stack[i] = (self.regs[reg] >> (8 * offset)) & 0xff
+                    else:
+                        self.stack.pop(i, None)
+            case 'pop', [reg] if reg in _SAVED:
                 span = self._stack_range(self.regs['rsp'], 8)
                 if all(i in self.stack for i in span):
-                    self.regs['rbp'] = int.from_bytes(bytes(self.stack[i] for i in span), 'little')
+                    self.regs[reg] = int.from_bytes(bytes(self.stack[i] for i in span), 'little')
                 else:
-                    self.regs.pop('rbp', None)
+                    self.regs.pop(reg, None)
                 self.regs['rsp'] += 8
             case 'xor', [dst, src] if dst == src and dst in _REGS:
                 self._write(dst, 0)

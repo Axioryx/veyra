@@ -44,6 +44,41 @@ On a second, separately authored six-family holdout, an unsupported `jns` instru
 
 On the unchanged 24 cases, the offline verifier and the same Qwen3.5-4B Vulkan evidence reviewer both improved from 21 to 24 correct findings and from 20 to 24 findings with exact citations. Exact blocker citations improved from 6/7 to 7/7 without any guesses. Model wall time was 278.47 s before and 283.24 s after. This is a verifier change, not a result of model training. The second freeze SHA-256 is `1247c0f0ca2d58ac08480875a558b956f891ed741da3bb5104a8590944594748`.
 
+## Cross-function pilot
+
+Six bundled arithmetic programs exercise nested calls, conditional dispatch and reuse of earlier values. Each has two inputs taking opposite routes. `capture` requires Windows x64, MinGW-w64 GCC and GNU objdump on PATH. It builds clean and instrumented copies from the same source and checks their final returns agree. Only those bundled programs run. Keep the saved capture to compare models against identical instructions and native reference values; the remaining steps do not need a compiler.
+
+```sh
+uv run --locked veyra benchmark cross-function capture data/cross-function/capture.json
+uv run --locked veyra benchmark cross-function prepare data/cross-function/capture.json data/cross-function/prompts.json
+# Start a local OpenAI-compatible server first. Example for llama.cpp with Vulkan:
+# llama-server -m MODEL.gguf --alias qwen35-4b --device Vulkan0 -ngl 99 -c 4096 -np 1 --reasoning off --host 127.0.0.1 --port 18981 --no-ui
+export VEYRA_BACKEND=openai VEYRA_ENDPOINT=http://127.0.0.1:18981 VEYRA_MODEL=qwen35-4b
+export VEYRA_CONTEXT_LENGTH=4096 VEYRA_OUTPUT_TOKENS=384 VEYRA_TIMEOUT=180 VEYRA_TEMPERATURE=0
+uv run --locked veyra benchmark cross-function run data/cross-function/prompts.json data/cross-function/answers.json
+uv run --locked veyra benchmark cross-function score data/cross-function/capture.json data/cross-function/answers.json
+```
+
+The direct runner sends each listing and its ordered input pair in an isolated request, without the source, trace, family name, challenge hash or any paired answer. Predictions in input order specify `first` (return from the function named `first`), `route` (`left` or `right`), `routed` (selected helper return), and `result` (entry return). The score counts exact matches per field and across all four. On each of six blocked inputs, only the last two fields should be null; the other six omissions are irrelevant and require full answers. `exact_pairs` requires all four fields correct for the same input in both views. A model guessing every final value or always abstaining cannot pass both conditions.
+
+### Static evidence comparison
+
+Use the same prompts, model and generation settings for both conditions:
+
+```sh
+uv run --locked veyra benchmark cross-function evidence data/cross-function/prompts.json data/cross-function/evidence.json
+uv run --locked veyra benchmark cross-function run data/cross-function/prompts.json data/cross-function/answers-assisted.json --evidence-assist
+uv run --locked veyra benchmark cross-function score data/cross-function/capture.json data/cross-function/answers-assisted.json
+```
+
+`evidence` is a separate offline audit, not an inference input. It records instruction addresses, ECX arguments, EAX returns, saved EBX/ESI values, branch successors, entry operations and the final return or stopping point. The bounded evaluator follows direct calls in the supplied listing only. Unknown instructions, missing bodies, unverified stack state and exhausted budgets stop that path. A missing function's name at a call site is a listing annotation, not evidence of its return.
+
+`--evidence-assist` uses `evidence-isolated`: one static path per request, without the raw listing or the other input (24 requests instead of 12). EAX returns are grouped by function name in return order. Unfinished calls are null; completed inner calls retain their values. ECX arguments remain in the audit only. The model sees the remaining entry instructions with signed add/subtract operands **before** the operation. It computes the final value; the scorer never replaces model predictions with verifier answers.
+
+Earlier paired runs included disassembly: `evidence` showed separate call and return events, `evidence-operands` paired arguments and returns in invocation order with resolved operands, and `evidence-named` grouped returns by name. All assisted conditions supply helper returns and route, so score them as evidence interpretation, not independent recovery of the supplied fields. The same native key scores all modes. Compare total runtime, not per-request speed, across different request counts.
+
+This is a public diagnostic, not an independently reviewed holdout. It does not measure malware analysis. Do not train on these programs or count related views as independent samples.
+
 ## Proposed test set
 
 | Primary category | Tasks |

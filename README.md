@@ -75,6 +75,10 @@ Use `veyra benchmark disassembly freeze SUITE.json FREEZE.json`, then `veyra ben
 
 The private suite holds `version: 1` and a `families` array. Each family has `id`, `binary_sha256`, `entry`, `target`, `omitted_symbol`, an `intact` and `withheld` listing descriptor (`file` and `sha256`, files beside the suite), and two `cases`. Each case contains `input`, `intact`, and `withheld` labels; each label has a `finding` (`reaches_target`, `returns_without_target`, or `unknown`) and `citations` (hex addresses prefixed by `@`). Use a native trace to label the last conditional jump and terminal instruction, or just the call or jump blocked by the omitted body. Withholding an irrelevant helper does not require abstention. Keep suite data private and keep entire program families out of training.
 
+### Cross-function comprehension
+
+Can the model follow a value through nested calls, select the right helper and combine its return with a saved value? The [paired cross-function pilot](evaluation/PROTOCOL.md#cross-function-pilot) tests this on intact Windows x64 listings and with one helper omitted. Compare direct disassembly predictions with `--evidence-assist`, which sends one static path at a time instead of the listing and withholds the final entry return. Neither mode receives runtime observations.
+
 ## Verify a branch path
 
 [Export branch prompts](evaluation/BRANCH.md#reproduce) from the bundled benign fixtures, then run:
