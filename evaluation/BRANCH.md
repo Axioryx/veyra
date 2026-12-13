@@ -126,7 +126,7 @@ uv run --locked veyra train validate-branches data/branch-sft --config configs/b
 
 The default `grounded` profile produces three matched examples per input pair: the original fully visible branch task, a task tracking the helper’s return value through the comparison, and a task with the helper body withheld. GDB observes the return register and comparison independently. When the helper is withheld, the target still cites the visible comparison and jump, but abstains on the outcome and leaves the computed operand and direction unknown. Use `--profile branch` to reproduce the original branch-only corpus or `--profile expanded` for the larger grounded corpus.
 
-### Expanded corpus for Colab
+### Expanded corpus for Colab or Kaggle
 
 The expanded profile has 42 training families (504 examples) and six validation families (72 examples). Each has two compiler variants and two opposite-outcome input pairs. The 38 added families each pair one larger-input write with one smaller-input write, so input magnitude alone cannot separate their outcomes. The examples are debugger-labelled benign programs, not malware, and the families share the same controlled branch-task structure.
 
@@ -143,6 +143,8 @@ Open [the notebook in Colab](https://colab.research.google.com/github/Axioryx/ve
 - Download the final adapter ZIP after training. Run the private raw-disassembly holdout locally with the same prompt format, base revision, quantisation, and decoding settings for the tuned and untuned runs. Compare exact operands, branch directions, citations, and supported abstentions; validation loss is not a holdout score.
 
 `veyra train validate-branches` checks the corpus and training plan without starting training or making network calls. The notebook does not publish to the Hub or use a paid API.
+
+For Kaggle, import the [same notebook](../training/veyra_branch_colab.ipynb) into a **private** notebook and attach the ZIP as a **private** dataset. Select the available T4 accelerator and enable Internet so the notebook can install its pinned dependencies and fetch the pinned base. Run from the first cell so only one GPU is visible to training, even when the session offers two. The adapter ZIP and recent checkpoints appear in `/kaggle/working`; preserve the private notebook output or download the checkpoint before ending the session. The free GPU quota is account-dependent.
 
 ## Adapter pilots
 
