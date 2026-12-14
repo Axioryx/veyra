@@ -111,41 +111,47 @@ both `fixed` and `harmed`: internal agreement is not proof of correctness.
 
 ### State tracking results on Vulkan
 
-**The models did better on individual operations than on complete paths.** The execution
-adapter got 55 of 70 writes right with observed source values, but only 30 from a listing with
-one input. Untuned Qwen and v3 each solved just one complete path, the same optimised
-`two-offsets` case. A complete answer requires every register write, return, jump and outcome.
+**Transitions v4 improved register tracking, but still missed most complete paths.** It
+solved four single-input paths: one input each from `two-offsets` and `masked-factor`,
+at both optimisation levels. A complete answer requires every register write, the
+return, branch direction and file outcome. The isolated tasks supply the starting
+operands; the full listings do not.
 
-| Measure | Qwen3.5-4B | Expanded v2 | Execution v3 |
-| --- | ---: | ---: | ---: |
-| Register writes, ascending input pair | 19/70 | 9/70 | 34/70 |
-| Register writes, reversed input pair | 15/70 | 7/70 | 20/70 |
-| Register writes, one input | 21/70 | 12/70 | 30/70 |
-| Register writes, isolated instruction | 42/70 | 52/70 | 55/70 |
-| Isolated XOR and AND | 0/16 | 0/16 | 3/16 |
-| Complete single-input answers | 1/16 | 0/16 | 1/16 |
-| Correct abstentions, paired | 0/16 | 0/16 | 7/16 |
-| Correct abstentions, one input | 0/16 | 1/16 | 3/16 |
+| Measure | Qwen3.5-4B | Expanded v2 | Execution v3 | Transitions v4 |
+| --- | ---: | ---: | ---: | ---: |
+| Register writes, ascending input pair | 19/70 | 9/70 | 34/70 | 40/70 |
+| Register writes, reversed input pair | 15/70 | 7/70 | 20/70 | 41/70 |
+| Register writes, one input | 21/70 | 12/70 | 30/70 | 41/70 |
+| Register writes, isolated instruction | 42/70 | 52/70 | 55/70 | 64/70 |
+| Isolated XOR and AND | 0/16 | 0/16 | 3/16 | 10/16 |
+| Complete single-input answers | 1/16 | 0/16 | 1/16 | 4/16 |
+| Complete paired answers, both orders pooled | 0/32 | 1/32 | 0/32 | 6/32 |
+| Exact in both input orders | 0/16 | 0/16 | 0/16 | 1/16 |
+| Correct abstentions, paired | 0/16 | 0/16 | 7/16 | 16/16 |
+| Correct abstentions, one input | 0/16 | 1/16 | 3/16 | 16/16 |
 
-All three models changed at least one field on every path when we reversed the input order.
-Using one input did not consistently beat both paired orders. On v3, replacing contradictory
-returns with the model's own last EAX changed the paired exact count from 0 to 2 of 32.
-It added no complete single-input answers for any model. With correct starting values all
-three models solved all eight additions and all eight multiplies, but bitwise errors persisted.
-Providing operands also changes the prompt and output format, so the difference cannot be
-attributed to error propagation alone.
+All six isolated v4 errors were bitwise operations: four XORs and two ANDs. The
+reported return never contradicted its last EAX write, but consistent values can
+still be wrong. Reversing the input order changed at least one field on 12/16 paths.
+Missing bodies are explicitly marked. Abstention here does not test whether the
+model can discover a gap on its own.
 
-The static verifier solved eight of 16 paths without a model. On the eight unsupported
-paths, v2 recovered one full answer in ascending order but lost it in reverse. The other
-seven fallback attempts made incorrect claims. These controls do not show a reliable
-improvement over static analysis.
+The static verifier solved 8/16 paths. On the other eight in ascending order, v4
+recovered three complete paths and made incorrect claims on five. Replacing
+unresolved results with model answers would therefore introduce errors.
 
-We reused the same capture for all conditions. GCC 16.1.0, MinGW x64, GNU GDB 17.1;
+**Method.** [V4 training](BRANCH.md#register-transitions-v4) used a fresh adapter on the
+same base, 672 training examples and 336 updates on one Kaggle T4. We ran 24 paired
+and 102 control requests for v4 and re-scored the saved Vulkan predictions for the other
+three models, checking both prompt hashes. GCC 16.1.0, MinGW x64, GNU GDB 17.1;
 Qwen3.5-4B Q4_K_M, llama.cpp b12977, Radeon Vulkan, temperature 0, seed 42, reasoning off,
-4,096-token context and 384-token output cap. The three local control runs made 306 fresh
-requests; the paired scores use the earlier 72 requests. The four authored programs share a
-caller, and several instructions repeat. These results measure this diagnostic, not malware
-comprehension. The fixtures and scorer are public; the experimental adapters are not.
+4,096-token context and 384-token output cap. The v4 F32 adapter GGUF SHA-256 is
+`07cb1f219f809a97de5c02bf7152de923d75f3a57a00a1a8a073010075cf8274`.
+
+The four programs were excluded from the training examples, but earlier results
+informed the v4 curriculum. Both input orders reuse the same 16 native paths. These
+scores are not a blind test of generalisation or a measure of malware comprehension.
+The fixtures and scorer are public; the experimental adapters are not.
 
 - State challenge: `d80cd639a5a705b10ffc87a6004ec8fbb9a9fdb5d0ea5f86f5d421167315c2a9`
 - Control prompts SHA-256: use the canonical `prompts_sha256` in the saved control answers. The control challenge is `51f4beb364dd3730a0524f58767ed33875d2e21a04c36e0d836b2b30e99d427c`.

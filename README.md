@@ -95,10 +95,11 @@ Add `--explain` to request a [checked explanation from a local model](evaluation
 
 ## Training and evaluation
 
-[State tracking on Vulkan](evaluation/PROTOCOL.md#state-tracking) compares paired and single
-inputs with isolated instructions. V3 got 55/70 register writes right given observed source
-values and 30/70 from single-input listings. Only 1/16 complete paths was correct. The
-benchmark includes native capture, first-error analysis and a return-consistency check.
+[State tracking on Vulkan](evaluation/PROTOCOL.md#state-tracking-results-on-vulkan) compares
+Qwen3.5-4B and three adapters. [Transitions v4](evaluation/BRANCH.md#register-transitions-v4)
+got 64/70 register writes right given the starting values, but only 41/70 from single-input
+listings. It solved 4/16 complete paths, up from 1/16 for v3. These four benign programs
+informed the training design, so this is a diagnostic rather than a blind test.
 
 Export only emits CC0 evidence from analyst-reviewed cases. It strips raw indicator values, source IDs, absolute timestamps, reviewer notes and model prose. It produces a JSONL `messages` column readable by Hugging Face Datasets, plus separate group and split metadata. Treat relative event timing as potentially sensitive. Inspect the file before sharing it. `veyra train validate DATASET --config configs/training.json` checks the plan and requires both splits to contain valid, disjoint groups. This does not start training; the single-case smoke fixture is deliberately too small to satisfy that gate.
 
