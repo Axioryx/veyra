@@ -42,6 +42,9 @@ from .cross_function_bench import (
     score_cross_function,
 )
 from .cross_function_lab import capture_cross_function
+from .curriculum_archive import build_archive, validate_archive
+from .curriculum_bench import freeze as freeze_curriculum
+from .curriculum_bench import run_curriculum, score_curriculum
 from .disassembly_bench import freeze_disassembly, run_disassembly_benchmark
 from .disassembly_report import ReviewMode, build_disassembly_report, render_disassembly_report
 from .llm import ModelConfig
@@ -63,12 +66,14 @@ benchmark = typer.Typer(no_args_is_help=True)
 behaviour_bench = typer.Typer(no_args_is_help=True)
 branch_bench = typer.Typer(no_args_is_help=True)
 cross_function_bench = typer.Typer(no_args_is_help=True)
+curriculum_bench = typer.Typer(no_args_is_help=True)
 disassembly_bench = typer.Typer(no_args_is_help=True)
 state_bench = typer.Typer(no_args_is_help=True)
 value_bench = typer.Typer(no_args_is_help=True)
 benchmark.add_typer(behaviour_bench, name='behaviour')
 benchmark.add_typer(branch_bench, name='branch')
 benchmark.add_typer(cross_function_bench, name='cross-function')
+benchmark.add_typer(curriculum_bench, name='curriculum')
 benchmark.add_typer(disassembly_bench, name='disassembly')
 benchmark.add_typer(state_bench, name='state')
 benchmark.add_typer(value_bench, name='value')
@@ -277,18 +282,40 @@ def validate_dataset(path: Path):
     emit(dataset.validate(path))
 
 
+@datasets.command('build-curriculum')
+@guard
+def build_curriculum(output: Path, benchmark: Annotated[Path, typer.Option()]):
+    """Generate and natively check the V6 training ZIP against a frozen benchmark."""
+    emit(build_archive(benchmark, output))
+
+
+@train.command('validate-curriculum')
+@guard
+def validate_curriculum(archive: Path, benchmark: Annotated[Path, typer.Option()]):
+    """Recompute V6 labels and compare the uploaded archive without training."""
+    emit(validate_archive(benchmark, archive))
+
+
 @datasets.command('build-transitions')
 @guard
-def build_transition_data(output: Path, holdout: Annotated[Path, typer.Option()]):
-    """Capture the bundled v4 programs and exclude frozen state benchmark tasks."""
-    emit(build_transitions(output, holdout))
+def build_transition_data(
+    output: Path, holdout: Annotated[Path, typer.Option()],
+    transfer: Annotated[Path | None, typer.Option(
+        help='Build v5 instead of v4 and exclude this second frozen state capture.',
+    )] = None,
+):
+    """Capture bundled programs and exclude frozen state benchmark tasks."""
+    emit(build_transitions(output, holdout, transfer))
 
 
 @train.command('validate-transitions')
 @guard
-def validate_transition_data(path: Path, holdout: Annotated[Path, typer.Option()]):
+def validate_transition_data(
+    path: Path, holdout: Annotated[Path, typer.Option()],
+    transfer: Annotated[Path | None, typer.Option(help='Second frozen state capture for v5.')] = None,
+):
     """Reconstruct transition labels offline and check the upload ZIP."""
-    emit(validate_transitions(path, holdout))
+    emit(validate_transitions(path, holdout, transfer))
 
 
 @datasets.command('build-branches')
@@ -355,6 +382,29 @@ def _write_benchmark_json(path: Path, payload: dict):
     with path.open('x', encoding='utf-8', newline='\n') as file:
         json.dump(payload, file, indent=2)
         file.write('\n')
+
+
+@curriculum_bench.command('freeze')
+@guard
+def freeze_v6(output: Path):
+    """Check 400 synthetic tasks on x86-64 and freeze a prompt-only file and manifest."""
+    emit(freeze_curriculum(output))
+
+
+@curriculum_bench.command('run')
+@guard
+def run_v6(prompts: Path, output: Path):
+    """Submit the frozen questions to a trusted loopback chat server without a key."""
+    if output.exists():
+        raise FileExistsError(output)
+    _write_benchmark_json(output, asyncio.run(run_curriculum(prompts, model_config())))
+
+
+@curriculum_bench.command('score')
+@guard
+def score_v6(benchmark: Path, predictions: Path):
+    """Score exact answers, state tracking, equality cases and missing evidence."""
+    emit(score_curriculum(benchmark, predictions))
 
 
 @behaviour_bench.command('capture')
@@ -459,9 +509,14 @@ def inspect_branch_operands(
 
 @state_bench.command('capture')
 @guard
-def capture_states(output: Path):
+def capture_states(
+    output: Path,
+    transfer: Annotated[bool, typer.Option(
+        help='Use the separate post-v4 transfer programs instead of the original diagnostic.',
+    )] = False,
+):
     """Record native register writes from bundled Windows x64 arithmetic fixtures."""
-    _write_benchmark_json(output, capture_state())
+    _write_benchmark_json(output, capture_state(transfer=transfer))
 
 
 @state_bench.command('prepare')

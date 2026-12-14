@@ -1,0 +1,38 @@
+{
+  "version": 6,
+  "rows": 400,
+  "families": [
+    "v6-0af9cdf0d12b",
+    "v6-3f64e28232a7",
+    "v6-50a706f3f1f6",
+    "v6-5c5a32a7ba94",
+    "v6-633e2f43e0cc",
+    "v6-66bf3837ae3b",
+    "v6-6bfa19017924",
+    "v6-76980eb8d1b0",
+    "v6-847e3ced738d",
+    "v6-8a7e9bbe4973",
+    "v6-8f76de968da7",
+    "v6-901f0c764b0e",
+    "v6-a6a4edb6305d",
+    "v6-b9088f79e326",
+    "v6-bc07ff59e801",
+    "v6-bcea168b6558",
+    "v6-d572cd9fad2c",
+    "v6-e7b7c01328f6",
+    "v6-f125a6630604",
+    "v6-f481ae84d7fd"
+  ],
+  "categories": {
+    "arithmetic": 80,
+    "audit": 20,
+    "branch": 60,
+    "calls": 40,
+    "missing": 40,
+    "registers": 80,
+    "sequence": 80
+  },
+  "challenge": "e5efe946bb2ec88b7d0ab0f3df228ba9dcdd7b6646fcc505f61c754a78ce87b6",
+  "reference_sha256": "75b4d933aaeb978cb5627d820b237bbe905a7e4c6eb809a854369e6e6ce0f9f8",
+  "verification": "x86-checked-v6"
+}

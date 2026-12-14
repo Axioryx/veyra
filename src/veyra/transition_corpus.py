@@ -25,7 +25,7 @@ from .branch_bench import _evidence, _mask_transform
 from .branch_corpus import _assembly_key, _Example, _observe_branch
 from .branch_trace import TraceAnswer, validate_trace
 from .evidence import read_bytes
-from .state_bench import _INSTRUCTIONS, _checkpoints
+from .state_bench import _INSTRUCTIONS, _checkpoints, prepare_state
 from .state_controls import _STEP, _operands, prepare_controls
 
 _SEQUENCE = (
@@ -67,6 +67,32 @@ _VALIDATION = (
     _Family('skewed-band', '((input - 53) ^ 59) & 77', lambda x: ((x - 53) ^ 59) & 77),
 )
 _PROGRAMS = _TRAIN + _VALIDATION
+# Distinct program families, not examples selected from benchmark failures. The final
+# two families are held out across all compiler variants, inputs and task types.
+_BOUNDARIES = (
+    _Family('fold-margin', '(input ^ 41) - 31', lambda x: (x ^ 41) - 31),
+    _Family('block-product', '(input >> 3) * (input & 7) - 5', lambda x: (x >> 3) * (x & 7) - 5),
+    _Family('offset-key', '(input - 25) ^ 29', lambda x: (x - 25) ^ 29),
+    _Family('keyed-product', '(input & 15) * ((input >> 4) ^ 7) - 9',
+            lambda x: (x & 15) * ((x >> 4) ^ 7) - 9),
+    _Family('upper-rebate', '((input >> 2) ^ 37) - 11', lambda x: ((x >> 2) ^ 37) - 11),
+    _Family('low-window', '((input - 27) & 127) - 49', lambda x: ((x - 27) & 127) - 49),
+    _Family('biased-key', '((input + 13) ^ 92) - 47', lambda x: ((x + 13) ^ 92) - 47),
+    _Family('bucket-key', '((input + 39) >> 3) ^ 61', lambda x: ((x + 39) >> 3) ^ 61),
+    _Family('masked-rebate', '((input ^ 46) & 127) - 36', lambda x: ((x ^ 46) & 127) - 36),
+    _Family('difference-key', '((input - 15) ^ 74) - 53', lambda x: ((x - 15) ^ 74) - 53),
+    _Family('shift-window', '((input >> 2) & 127) - 28', lambda x: ((x >> 2) & 127) - 28),
+    _Family('crossed-key', '((input ^ 54) + 21) ^ 101', lambda x: ((x ^ 54) + 21) ^ 101),
+    _Family('window-adjust', '((input & 127) + 43) ^ 117', lambda x: ((x & 127) + 43) ^ 117),
+    _Family('biased-shift', '((input ^ 102) >> 2) - 54', lambda x: ((x ^ 102) >> 2) - 54),
+    _Family('folded-window', '((input - 23) & 127) ^ 86', lambda x: ((x - 23) & 127) ^ 86),
+    _Family('shifted-margin', '((input >> 1) ^ 79) - 34', lambda x: ((x >> 1) ^ 79) - 34),
+)
+_DECISION = (
+    'The supplied signed 32-bit operand is the input to should_report. Follow the Intel '
+    'listing. Return JSON with taken (the conditional jump after CMP) and write '
+    '(the function returns nonzero). Do not use tools.'
+)
 _LIMIT = 4 * 1024 * 1024
 
 
@@ -78,8 +104,21 @@ def _plan(index):
     return program, inputs, threshold, bool(index % 2)
 
 
-def _capture(index, tools, root):
-    program, inputs, threshold, on_taken = _plan(index)
+def _boundary_plan(index):
+    program = _BOUNDARIES[index]
+    threshold = 3 * index
+    # Pick real inputs for adjacent outputs, not hypothetical edits to a captured trace.
+    inputs = range(1, 769)
+    values = {x: program.reference(x) for x in inputs}
+    near = [next(x for x in inputs if values[x] == threshold + delta) for delta in (-1, 0, 1)]
+    lower = sorted((x for x in inputs if values[x] < threshold - 1), key=values.get)
+    upper = sorted((x for x in inputs if values[x] > threshold + 1), key=values.get)
+    xs = (*near, lower[0], lower[len(lower) // 2], upper[len(upper) // 2])
+    return program, xs, threshold, bool(index % 2)
+
+
+def _capture(plan, tools, root):
+    program, inputs, threshold, on_taken = plan
     gcc, objdump, gdb = tools
     fixture = _Fixture(program.name, _branch_source('jl', threshold, program.expression, on_taken),
                        0, inputs, ('transform_input', 'should_report'))
@@ -122,7 +161,38 @@ def _example(build, system, question, answer):
                     ])
 
 
-def _examples(build, run, index, seen):
+def _path(build, runs, missing=False):
+    listing = build['disassembly']
+    points = _checkpoints(listing)
+    slots = [f'{a} {reg}' for a, _, reg in points[:-1]] + ['RET eax']
+    task = {'disassembly': _mask_transform(listing) if missing else listing,
+            'inputs': [r['input'] for r in runs],
+            'checkpoints': ['RET eax'] if missing else slots}
+    predictions = []
+    for run in runs:
+        steps = dict(run['steps'])
+        predictions.append({'values': [None] if missing else [steps[a] for a, _, _ in points],
+                            'taken': None if missing else run['taken'],
+                            'write': None if missing else run['outcome'] == 'write'})
+    return _example(build, _INSTRUCTIONS, task, {'predictions': predictions})
+
+
+def _boundary_examples(build):
+    runs = build['runs']
+    report = build['disassembly'].split('\n\n')[2]
+    for run in runs[:3]:
+        yield _example(build, _DECISION, {'disassembly': report, 'operand': run['operand']},
+                       {'taken': run['taken'], 'write': run['outcome'] == 'write'})
+    # Pair the same two cases in both orders; alternate which side of equality is included.
+    other = 0 if build['optimization'] == 'o0' else 2
+    pair = [runs[other], runs[1]]
+    yield _path(build, pair)
+    yield _path(build, pair[::-1])
+    yield _path(build, [runs[3], runs[4]])
+    yield _path(build, [runs[2], runs[5]], missing=True)
+
+
+def _examples(build, run, index, seen, *, boundary=False):
     listing = build['disassembly']
     helper = listing.split('\n\n')[1]
     x = run['input']
@@ -144,20 +214,17 @@ def _examples(build, run, index, seen):
         raise ValueError(f'No distinct arithmetic instruction for {build["family"]}/{x}.')
     question, answer = candidates[index % len(candidates)]
     yield _example(build, _STEP, question, answer)
-    # Cut after a register write; never include future instructions, values or branch evidence.
-    n = min(2 + index % 3, len(points) - 1)
-    end = points[n - 1][0] + ':'
-    lines = helper.splitlines()
-    stop = next(i for i, line in enumerate(lines) if line.startswith(end))
-    prefix = {'disassembly': '\n'.join(lines[:stop + 1]), 'inputs': [x], 'checkpoints': slots[:n]}
-    yield _example(build, _SEQUENCE, prefix, {'values': values[:n]})
-    for missing in (False, True):
-        task = {'disassembly': _mask_transform(listing) if missing else listing, 'inputs': [x],
-                'checkpoints': ['RET eax'] if missing else slots}
-        prediction = {'values': [None] if missing else values,
-                      'taken': None if missing else run['taken'],
-                      'write': None if missing else run['outcome'] == 'write'}
-        yield _example(build, _INSTRUCTIONS, task, {'predictions': [prediction]})
+    if not boundary or index % 2 == 0:
+        # Cut after a register write; never expose the rest of the path.
+        n = min(2 + index % 3, len(points) - 1)
+        end = points[n - 1][0] + ':'
+        lines = helper.splitlines()
+        stop = next(i for i, line in enumerate(lines) if line.startswith(end))
+        prefix = {'disassembly': '\n'.join(lines[:stop + 1]), 'inputs': [x], 'checkpoints': slots[:n]}
+        yield _example(build, _SEQUENCE, prefix, {'values': values[:n]})
+    yield _path(build, [run])
+    if not boundary or index % 3 == 0:
+        yield _path(build, [run], missing=True)
 
 
 def _verify_run(program, threshold, on_taken, run):
@@ -170,20 +237,43 @@ def _verify_run(program, threshold, on_taken, run):
         raise ValueError('Native results disagree with the independent reference.')
 
 
-def _render(observations, holdout):
-    controls = prepare_controls(holdout)
-    blocked = json.loads(read_bytes(holdout))['builds']
+def _render(observations, holdout, transfer):
+    boundary = transfer is not None
+    programs = _BOUNDARIES if boundary else _PROGRAMS
+    plan = _boundary_plan if boundary else _plan
+    blocked, challenges, seen = [], [], set()
+    for path in ([holdout, transfer] if boundary else [holdout]):
+        controls = prepare_controls(path)
+        if controls['challenge'] in challenges:
+            raise ValueError('Use distinct state and transfer captures.')
+        challenges.append(controls['challenge'])
+        blocked.extend(json.loads(read_bytes(path))['builds'])
+        for kind in ('singles', 'operations'):
+            seen.update(_canonical({k: v for k, v in task.items() if k != 'id'})
+                        for task in controls[kind])
+        if boundary:
+            for task in prepare_state(path)['tasks']:
+                points = _checkpoints(task['disassembly'])
+                seen.add(_canonical({'disassembly': task['disassembly'], 'inputs': task['inputs'],
+                                     'checkpoints': [f'{a} {reg}' for a, _, reg in points[:-1]]
+                                     + ['RET eax']}))
     families = {b['family'] for b in blocked}
     binaries = {b['binary_sha256'] for b in blocked}
     helpers = {_assembly_key(b['disassembly'].split('\n\n')[1]) for b in blocked}
-    seen = {_canonical({k: v for k, v in task.items() if k != 'id'})
-            for kind in ('singles', 'operations') for task in controls[kind]}
     rows = {'train': [], 'validation': []}
+
+    def add(item):
+        fingerprint = _canonical(json.loads(item.messages[1].content))
+        if fingerprint in seen:
+            raise ValueError(f'{item.family}: duplicate prompt or overlap with state controls.')
+        seen.add(fingerprint)
+        rows[split].append(item)
+
     builds = observations['builds']
-    if len(builds) != 2 * len(_PROGRAMS):
+    if len(builds) != 2 * len(programs):
         raise ValueError('Expected both compiler builds for each transition program.')
     for i, build in enumerate(builds):
-        program, xs, threshold, on_taken = _plan(i // 2)
+        program, xs, threshold, on_taken = plan(i // 2)
         helper = build['disassembly'].split('\n\n')[1]
         if (program.name in families or build['binary_sha256'] in binaries
                 or _assembly_key(helper) in helpers):
@@ -193,7 +283,7 @@ def _render(observations, holdout):
             raise ValueError('Unexpected transition family, optimisation or input set.')
         binaries.add(build['binary_sha256'])
         helpers.add(_assembly_key(helper))
-        split = 'train' if program in _TRAIN else 'validation'
+        split = 'validation' if program in programs[-2:] else 'train'
         for j, run in enumerate(build['runs']):
             _verify_run(program, threshold, on_taken, run)
             if j % 2 == 0:
@@ -204,15 +294,17 @@ def _render(observations, holdout):
                     ],
                 }))
                 validate_trace(helper, trace, {r['input']: r['helper_return'] for r in pair})
-            for item in _examples(build, run, i + j, seen):
-                fingerprint = _canonical(json.loads(item.messages[1].content))
-                if fingerprint in seen:
-                    raise ValueError('Duplicate prompt or overlap with state controls.')
-                seen.add(fingerprint)
-                rows[split].append(item)
-    manifest = {'version': 4, 'source': 'bundled-benign-programs',
-                'verification': 'native-gdb-state-transitions', 'toolchain': observations['toolchain'],
-                'debugger': observations['debugger'], 'excluded_challenge': controls['challenge']}
+            for item in _examples(build, run, i + j, seen, boundary=boundary):
+                add(item)
+        if boundary:
+            for item in _boundary_examples(build):
+                add(item)
+    manifest = {'version': 5 if boundary else 4, 'source': 'bundled-benign-programs',
+                'verification': 'native-gdb-boundaries' if boundary else 'native-gdb-state-transitions',
+                'toolchain': observations['toolchain'], 'debugger': observations['debugger'],
+                'excluded_challenge': challenges[0]}
+    if boundary:
+        manifest['excluded_transfer'] = challenges[1]
     files = {}
     for split, items in rows.items():
         data = ''.join(item.model_dump_json() + '\n' for item in items).encode()
@@ -226,7 +318,7 @@ def _render(observations, holdout):
     return files
 
 
-def build_transitions(output: Path, holdout: Path) -> dict:
+def build_transitions(output: Path, holdout: Path, transfer: Path | None = None) -> dict:
     """Keep debugger observations local. Export only the two splits and their manifest."""
     if output.exists():
         raise FileExistsError(output)
@@ -240,17 +332,18 @@ def build_transitions(output: Path, holdout: Path) -> dict:
         observations = {'toolchain': _toolchain(gcc, objdump, root),
                         'debugger': debugger.decode(errors='replace').splitlines()[0]}
         with ThreadPoolExecutor(max_workers=4) as pool:
-            groups = pool.map(lambda i: _capture(i, (gcc, objdump, gdb), root),
-                              range(len(_PROGRAMS)))
+            plan = _boundary_plan if transfer is not None else _plan
+            count = len(_BOUNDARIES) if transfer is not None else len(_PROGRAMS)
+            groups = pool.map(lambda i: _capture(plan(i), (gcc, objdump, gdb), root), range(count))
             observations['builds'] = [build for group in groups for build in group]
     output.mkdir(parents=True)
     (output / 'observations.json').write_bytes(json.dumps(observations).encode())
-    return export_transitions(output, holdout)
+    return export_transitions(output, holdout, transfer)
 
 
-def export_transitions(output: Path, holdout: Path) -> dict:
+def export_transitions(output: Path, holdout: Path, transfer: Path | None = None) -> dict:
     observations = json.loads(read_bytes(output / 'observations.json', _LIMIT))
-    files = _render(observations, holdout)
+    files = _render(observations, holdout, transfer)
     with ZipFile(output / 'veyra_branch_colab_inputs.zip', 'x', compression=ZIP_DEFLATED) as bundle:
         for name, payload in files.items():
             with (output / name).open('xb') as f:
@@ -259,9 +352,9 @@ def export_transitions(output: Path, holdout: Path) -> dict:
     return json.loads(files['manifest.json'])
 
 
-def validate_transitions(output: Path, holdout: Path) -> dict:
+def validate_transitions(output: Path, holdout: Path, transfer: Path | None = None) -> dict:
     observations = json.loads(read_bytes(output / 'observations.json', _LIMIT))
-    files = _render(observations, holdout)
+    files = _render(observations, holdout, transfer)
     with ZipFile(output / 'veyra_branch_colab_inputs.zip') as bundle:
         if sorted(bundle.namelist()) != sorted(files):
             raise ValueError('Unexpected files in the training ZIP.')

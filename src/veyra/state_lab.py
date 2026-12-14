@@ -1,4 +1,4 @@
-"""Native reference observations for four bundled straight-line integer helpers."""
+"""Native reference observations for bundled straight-line integer helpers."""
 
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -26,7 +26,17 @@ _PROGRAMS = (
 )
 
 
-def capture_state() -> dict:
+# Selected after the v4 checkpoint. Exercise equality at JL, non-monotone outcomes,
+# and bitwise operations both before and after multiplication.
+_TRANSFER = (
+    ('shift-debit', '(input >> 2) - 6', 4, True, ((23, -1), (42, 4))),
+    ('offset-fold', '(input - 17) ^ (input >> 2)', 20, False, ((33, 24), (58, 39))),
+    ('lane-product', '(input & 47) * (input ^ 22)', 1400, False, ((25, 135), (51, 1295))),
+    ('product-window', '((input - 9) * (input + 4)) & 103', 19, True, ((14, 66), (44, 0))),
+)
+
+
+def capture_state(*, transfer: bool = False) -> dict:
     """Compile only fixed sources. Compare native steps, caller, jump and marker to references."""
     gcc, objdump = _native_tools()
     gdb = _path_tool('gdb.exe')
@@ -37,7 +47,8 @@ def capture_state() -> dict:
         root = Path(temp)
         toolchain = _toolchain(gcc, objdump, root)
         debugger = _run([gdb, '--version'], root, 'Checking GDB', keep_stdout=True)
-        for family, expression, threshold, on_taken, targets in _PROGRAMS:
+        programs = _TRANSFER if transfer else _PROGRAMS
+        for family, expression, threshold, on_taken, targets in programs:
             source = _branch_source('jl', threshold, expression, on_taken)
             fixture = _Fixture(family, source, 0, tuple(x for x, _ in targets),
                                ('transform_input', 'should_report'))

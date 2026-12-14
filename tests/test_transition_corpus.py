@@ -2,7 +2,27 @@ import json
 
 import pytest
 
-from veyra.transition_corpus import _canonical, _examples, _verify_step
+from veyra.transition_corpus import (
+    _BOUNDARIES,
+    _boundary_plan,
+    _canonical,
+    _examples,
+    _verify_run,
+    _verify_step,
+)
+
+
+def test_signed_boundaries_include_equality_and_both_jump_polarities():
+    for index in range(len(_BOUNDARIES)):
+        program, inputs, threshold, on_taken = _boundary_plan(index)
+        assert len(set(inputs)) == 6
+        assert [program.reference(x) - threshold for x in inputs[:3]] == [-1, 0, 1]
+        run = {'input': inputs[1], 'operand': threshold, 'helper_return': threshold,
+               'taken': False, 'report_return': int(not on_taken),
+               'outcome': 'no_write' if on_taken else 'write'}
+        _verify_run(program, threshold, on_taken, run)
+        with pytest.raises(ValueError, match='disagree'):
+            _verify_run(program, threshold, on_taken, {**run, 'taken': True})
 
 
 def _rows(seen):

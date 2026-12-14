@@ -1,12 +1,51 @@
 # Veyra-Bench: program understanding
 
-**Pilot available; full study proposed.** The eight public exercises in [`fixtures/program`](fixtures/program) use controlled, hand-authored Windows x64-style assembly and pseudocode, plus illustrative observations. They test the scoring contract, not model performance. The 200 independently reviewed tasks, training corpus and model comparisons below do not exist yet. `veyra benchmark run` still runs Veyra-Temporal, a separate synthetic early-warning experiment.
+**Pilot available; full study proposed.** The eight public exercises in [`fixtures/program`](fixtures/program) test the scoring contract. The [state experiments](#five-model-state-comparison) and [synthetic v6 benchmark](#v6-transfer-benchmark) are separate from the proposed 200 independently reviewed tasks. `veyra benchmark run` still runs Veyra-Temporal, a synthetic early-warning experiment.
 
 ## Research question
 
 Can a specialised, locally deployable language model explain unfamiliar Windows x86/x64 program behaviour from incomplete evidence more accurately than larger general-purpose models? Compare against the same backbone before fine-tuning before attributing improvements to specialisation.
 
 The [behaviour prediction and revision pilot](BEHAVIOUR.md) adds measured run outcomes to this programme. The model sees disassembly and one run, predicts a file outcome for a new input, then gets the withheld observation and can revise its finding. Initial cases are controlled Windows executables built from bundled benign source.
+
+## V6 transfer benchmark
+
+Freeze this public diagnostic **before** generating the [v6 curriculum](BRANCH.md#v6-curriculum). With Python 3.12+, uv and an x86-64 GCC toolchain on PATH (MinGW-w64 on Windows):
+
+```sh
+uv run --locked veyra benchmark curriculum freeze data/v6/bench
+```
+
+Compare the printed challenge and reference hashes with the [published manifest](fixtures/curriculum/manifest.json). `prompts.json` contains no answer key. The runner sends just the instructions, question and answer schema, not family IDs, trace labels or other submissions. The audit question deliberately includes a proposed trace, not a correctness label. To evaluate each model, use a trusted local llama.cpp server with reasoning off and a new output file:
+
+```sh
+export VEYRA_BACKEND=openai VEYRA_ENDPOINT=http://127.0.0.1:18981 VEYRA_MODEL=qwen35-4b
+export VEYRA_CONTEXT_LENGTH=4096 VEYRA_OUTPUT_TOKENS=384 VEYRA_TIMEOUT=180 VEYRA_TEMPERATURE=0
+uv run --locked veyra benchmark curriculum run data/v6/bench/prompts.json data/v6/base.json
+uv run --locked veyra benchmark curriculum score data/v6/bench data/v6/base.json
+```
+
+The 400 tasks use 20 reserved program shapes with 20 questions per family. The mix is 80 isolated operations, 80 short traces, 80 complete sequences, 60 signed decisions, 40 two-call chains, 40 missing-helper controls and 20 trace audits. These are synthetic instruction sequences, not 400 distinct executables. Operations and short prefixes can recur; entire sequence shapes and exact questions are disjoint between splits. The generator is public, so this is not a secret or independently authored test.
+
+**Primary outcome:** exact complete sequences (all writes, signed jump direction and simulated write), not overall accuracy or loss. Report all seven category scores separately. In the call tasks, score both callee returns and the caller result. Missing bodies must produce null from that point onwards, without erasing the available first return. Audits require the first wrong write (one-based) and its corrected value, or two nulls on a clean trace. The scorer also counts matched writes, direction errors at equality, unsupported values and unnecessary abstentions. Submissions must match the challenge and have exactly one well-typed answer per ID. Invalid responses fail the run, not the denominator.
+
+The planned comparison is untuned Qwen3.5-4B, v5 and a new adapter under identical decoding. Record results before changing the generator. Re-run both earlier Windows state suites to check transfer back to actual compiled listings. Do not compare percentages across the two task formats as if they measured the same thing.
+
+## Five-model state comparison
+
+We ran the Boundaries v5 adapter locally on AMD Vulkan (248 requests) and re-scored the four earlier models' saved answers on the same [state](#state-tracking) and [transfer](#state-transfer-test) tasks. Qwen3.5-4B Q4_K_M, llama.cpp b12977, 4,096 context, 384 output tokens, temperature 0, seed 42, reasoning off. The v5 F32 adapter SHA-256 is `e57f8d522ad9af03719ea1dff1066e0f38e80f5c7e81f3482dd36c6dbfdd3c7f`.
+
+| Measure | Qwen3.5-4B | v2 | v3 | v4 | v5 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Isolated instructions | 80/136 | 91/136 | 103/136 | 113/136 | 112/136 |
+| Register writes within a listing | 39/136 | 29/136 | 54/136 | 76/136 | 80/136 |
+| Complete single, original | 1/16 | 0/16 | 1/16 | 4/16 | 4/16 |
+| Complete single, transfer | 0/16 | 1/16 | 0/16 | 1/16 | 2/16 |
+| Complete paired presentations | 0/64 | 1/64 | 0/64 | 8/64 | 13/64 |
+| Exact in both orders | 0/32 | 0/32 | 0/32 | 1/32 | 3/32 |
+| Missing-helper abstentions, single | 0/32 | 1/32 | 7/32 | 32/32 | 32/32 |
+
+V5 gained five single paths and lost four relative to v4. Both transfer successes were the same equality case at two optimisation levels. V5 missed all eight isolated AND operations on transfer. Paired presentations reuse the same 32 paths. The static verifier left 16 unresolved; v4 and v5 each recovered only three with correct traces. Neither adapter is a reliable fallback. The two suites informed the v5 curriculum, so these results are diagnostic, not blind evidence of generalisation.
 
 ## Run the pilot
 
@@ -155,6 +194,25 @@ The fixtures and scorer are public; the experimental adapters are not.
 
 - State challenge: `d80cd639a5a705b10ffc87a6004ec8fbb9a9fdb5d0ea5f86f5d421167315c2a9`
 - Control prompts SHA-256: use the canonical `prompts_sha256` in the saved control answers. The control challenge is `51f4beb364dd3730a0524f58767ed33875d2e21a04c36e0d836b2b30e99d427c`.
+
+### State transfer test
+
+Use `--transfer` to capture four different programs selected after v4 training. Keep this
+suite out of training and use new paths so the original diagnostic stays intact.
+
+```sh
+uv run --locked veyra benchmark state capture data/state-transfer/capture.json --transfer
+uv run --locked veyra benchmark state prepare data/state-transfer/capture.json data/state-transfer/prompts.json
+uv run --locked veyra benchmark state prepare-controls data/state-transfer/capture.json data/state-transfer/controls.json
+```
+
+Run and score both views as above, substituting `data/state-transfer` for `data/state`.
+Freeze both prompt files before any predictions. The primary measure is **exact single-input
+paths out of 16**. Also report isolated instruction accuracy, paired order sensitivity and
+abstentions when the helper is missing. Compare models on this capture, not raw instruction
+counts across captures. The programs include equality at a signed branch threshold, a
+negative result, and masking before or after a product. They share the original caller
+and task format. This tests transfer to new expressions, not unfamiliar architectures.
 
 ## Cross-function pilot
 

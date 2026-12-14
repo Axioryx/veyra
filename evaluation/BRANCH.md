@@ -182,6 +182,59 @@ the pinned base, not a v3 checkpoint. Two epochs give 336 updates, matching v3's
 but not its token count or training distribution. Re-evaluate both isolated and complete
 tasks locally, including fresh families not used to design the training mix.
 
+### Signed boundaries (v5)
+
+Build with **both** state captures. Omitting `--transfer` selects the original v4 corpus.
+
+```sh
+uv run --locked veyra dataset build-transitions data/state-sft-v5 --holdout data/state/capture.json --transfer data/state-transfer/capture.json
+uv run --locked veyra train validate-transitions data/state-sft-v5 --holdout data/state/capture.json --transfer data/state-transfer/capture.json
+```
+
+Each new helper runs on six inputs per build, including three whose actual returns are
+one below, equal to and one above the signed comparison threshold. The examples include
+individual instructions, prefixes, signed decisions, single and paired paths, reversed
+inputs and missing helpers. Native traces and independent arithmetic checks supply the
+targets. This is supervised fine-tuning, not reinforcement learning.
+
+Use only `veyra_branch_colab_inputs.zip` as private Kaggle input. With the default notebook,
+`boundaries-qlora-v5` starts from the pinned base with 672 training examples, 96 validation
+examples and 336 updates. Use **Save Version → Save & Run All** for a background run.
+Reserve new program families for the next independent test.
+
+## V6 curriculum
+
+[Download the notebook input ZIP](https://github.com/Axioryx/veyra/raw/main/training/veyra_branch_colab_inputs.zip) · [Training notebook](../training/veyra_branch_colab.ipynb) · [Frozen benchmark](PROTOCOL.md#v6-transfer-benchmark)
+
+This is a **dataset, not a trained model**. V5 frequently computed a single instruction correctly but lost track of it in a listing. V6 trains the intermediate writes, return values and evidence limits separately. It uses generated arithmetic only, no real samples or third-party reports.
+
+| Task | Training | Validation | Benchmark |
+| --- | ---: | ---: | ---: |
+| Arithmetic and bitwise operations | 2,000 | 200 | 80 |
+| Register-state transitions | 2,000 | 200 | 80 |
+| Multi-instruction sequences with a branch | 2,000 | 200 | 80 |
+| Signed branches and boundaries | 1,500 | 150 | 60 |
+| Two helpers and a caller | 1,000 | 100 | 40 |
+| Missing evidence | 1,000 | 100 | 40 |
+| Trace audits including clean controls | 500 | 50 | 20 |
+| **Total** | **10,000** | **1,000** | **400** |
+
+Use an x86-64 machine with GCC (MinGW-w64 on Windows), Python 3.12+ and uv. Use a new output directory; skip the first command if the benchmark is already frozen. To validate a download, substitute `training/veyra_branch_colab_inputs.zip` in the last command.
+
+```sh
+uv run --locked veyra benchmark curriculum freeze data/v6/bench
+uv run --locked veyra dataset build-curriculum data/v6/veyra_branch_colab_inputs.zip --benchmark data/v6/bench
+uv run --locked veyra train validate-curriculum data/v6/veyra_branch_colab_inputs.zip --benchmark data/v6/bench
+```
+
+The manifest pins both uncompressed JSONL files by SHA-256, the excluded challenge, family IDs and category counts. Only the manifest, training and validation files go into the ZIP. The generator reserves 20 evaluation and 10 validation families before drawing the 100 training families. A family is an operation sequence and register dependency pattern, not a new input or immediate. The isolated arithmetic and branch drills share operation types across splits. Full program skeletons and exact prompts do not repeat across splits.
+
+All writes use signed 32-bit wraparound. Branches compare the operand with a signed threshold. `write` is a simulated event, not an actual filesystem operation. In the two-call exercises each helper starts with its argument in ECX and returns EAX. The caller starts with the original input in ECX, first return in EDX and second in EAX. This is a teaching convention, not a claim about arbitrary calling conventions. Three of every five audits contain a perturbed write; the rest are clean controls.
+
+Generation compares the Python labels with an independent native arithmetic check. Validation repeats that check on regenerated examples and compares the uploaded files byte for byte without executing archive contents. This checks arithmetic, not the realism of the generated programs or an analyst's judgement. The new task format differs from the Windows disassembly tasks; check both before claiming transfer.
+
+For a first Kaggle pilot, attach only the ZIP to a fresh notebook, start from the pinned base, and choose the 10-family subset in the input cell. Keep all 1,000 validation examples. At two epochs and four examples per update this costs 500 optimiser steps versus 5,000 for all 100 families. No GPU session starts from the build or validation commands.
+
 ## Execution v3 on Vulkan
 
 **Better at withholding claims, worse at computing values.** On eight inputs with the required helper removed, v3 abstained with exact citations and no unsupported intermediate values every time. On the complete listings, it computed only one of twenty comparison values correctly. We would not replace the static verifier with this adapter.
