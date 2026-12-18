@@ -206,7 +206,7 @@ Reserve new program families for the next independent test.
 
 [Download the notebook input ZIP](https://github.com/Axioryx/veyra/raw/main/training/veyra_branch_colab_inputs.zip) · [Training notebook](../training/veyra_branch_colab.ipynb) · [Frozen benchmark](PROTOCOL.md#v6-transfer-benchmark)
 
-This is a **dataset, not a trained model**. V5 frequently computed a single instruction correctly but lost track of it in a listing. V6 trains the intermediate writes, return values and evidence limits separately. It uses generated arithmetic only, no real samples or third-party reports.
+V5 frequently computed a single instruction correctly but lost track of it in a listing. V6 trains intermediate writes, return values and evidence limits separately. The public ZIP contains generated arithmetic examples, not weights, real samples or third-party reports.
 
 | Task | Training | Validation | Benchmark |
 | --- | ---: | ---: | ---: |
@@ -233,7 +233,14 @@ All writes use signed 32-bit wraparound. Branches compare the operand with a sig
 
 Generation compares the Python labels with an independent native arithmetic check. Validation repeats that check on regenerated examples and compares the uploaded files byte for byte without executing archive contents. This checks arithmetic, not the realism of the generated programs or an analyst's judgement. The new task format differs from the Windows disassembly tasks; check both before claiming transfer.
 
-For a first Kaggle pilot, attach only the ZIP to a fresh notebook, start from the pinned base, and choose the 10-family subset in the input cell. Keep all 1,000 validation examples. At two epochs and four examples per update this costs 500 optimiser steps versus 5,000 for all 100 families. No GPU session starts from the build or validation commands.
+We trained two independent QLoRA adapters on Kaggle from the same pinned Qwen3.5-4B base, not by continuing the pilot. To repeat, attach only the ZIP, choose `V6_FAMILIES` below and start a new run. Both used two epochs, four examples per update and the same 1,000 validation examples. The notebook uses one Tesla T4. No GPU session starts from the build or validation commands.
+
+| Run | V6_FAMILIES | Training rows | Updates | Training loss | Validation loss |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Pilot | 10 | 1,000 | 500 | 0.61903 | 0.46481 |
+| Full | 100 | 10,000 | 5,000 | 0.45745 | 0.28859 |
+
+More families and more optimiser updates changed together. The [local comparison](PROTOCOL.md#v6-results-on-vulkan) measures exact answers, not how closely the model fits the validation text.
 
 ## Execution v3 on Vulkan
 

@@ -29,7 +29,31 @@ The 400 tasks use 20 reserved program shapes with 20 questions per family. The m
 
 **Primary outcome:** exact complete sequences (all writes, signed jump direction and simulated write), not overall accuracy or loss. Report all seven category scores separately. In the call tasks, score both callee returns and the caller result. Missing bodies must produce null from that point onwards, without erasing the available first return. Audits require the first wrong write (one-based) and its corrected value, or two nulls on a clean trace. The scorer also counts matched writes, direction errors at equality, unsupported values and unnecessary abstentions. Submissions must match the challenge and have exactly one well-typed answer per ID. Invalid responses fail the run, not the denominator.
 
-The planned comparison is untuned Qwen3.5-4B, v5 and a new adapter under identical decoding. Record results before changing the generator. Re-run both earlier Windows state suites to check transfer back to actual compiled listings. Do not compare percentages across the two task formats as if they measured the same thing.
+**Sequence decoding order.** The runner now requests `values`, `taken`, `write` in training order. Earlier runs requested the branch decision before the trace. The frozen questions, reference answers and scoring rules are unchanged; the challenge alone does not distinguish these two decoding conditions. Keep the original submissions and report the conditions separately. For a matched replay, regenerate all 80 sequences and reuse the other 320 responses only if their complete request hashes match. Report replay time separately from full inference time.
+
+### V6 results on Vulkan
+
+**Full v6 solved 4/80 complete sequences across three program families.** The other three models solved none. The [full run](BRANCH.md#v6-curriculum) used ten times as many training examples and updates as the pilot. It gained 33 exact answers and lost one, improving on 15 of the 20 reserved families and tying on five.
+
+| Measure | Qwen3.5-4B | Boundaries v5 | V6 pilot | V6 full |
+| --- | ---: | ---: | ---: | ---: |
+| Arithmetic | 12/80 | 14/80 | 22/80 | 36/80 |
+| Short register traces | 0/80 | 0/80 | 3/80 | 11/80 |
+| Complete sequences | 0/80 | 0/80 | 0/80 | 4/80 |
+| Standalone branches | 20/60 | 17/60 | 59/60 | 60/60 |
+| Two helpers and caller | 0/40 | 0/40 | 0/40 | 3/40 |
+| Missing helper | 0/40 | 7/40 | 20/40 | 22/40 |
+| Trace audits | 0/20 | 0/20 | 8/20 | 8/20 |
+| **Exact tasks** | **32/400** | **38/400** | **112/400** | **144/400** |
+| Individual writes within traces | 24/864 | 28/864 | 153/864 | 319/864 |
+
+The last row counts intermediate values, not extra tasks. Full v6 got the direction and simulated effect right in 65/80 sequences but usually missed at least one register value. Both helper returns were zero in all three correct call chains. Full v6 solved 20/20 first-helper omissions but only 2/20 second-helper omissions, where the visible first return still had to be computed. It accepted all eight clean traces **and all 12 corrupted ones**.
+
+**Matched replay.** We used Qwen3.5-4B Q4_K_M, llama.cpp b12977, Radeon Vulkan, 4,096 context tokens, 384 output tokens, temperature 0, seed 42 and reasoning off. All 400 full-adapter requests were new (3,099.3 s inference). For each earlier model we reran the 80 sequences and reused 320 unchanged requests. We verified all 1,600 request hashes against the runner, matching payloads across models except for the model alias. Prompt caching differed, so we do not compare speeds.
+
+In the earlier decision-first condition, Qwen, v5 and the pilot also solved zero sequences. Their individual write counts were 14, 33 and 149 out of 864 respectively. Changing output order alone did not fix complete sequences. The experimental adapters are private; the public generator and scorer reproduce the tasks and scoring method, not the trained predictions.
+
+Full v6 F32 adapter GGUF SHA-256: `abac424dd1b442bf4bb66f020d4cc88557ac5c51e9db7837b9a2eaaba7db3960`. Compare transfer to [compiled Windows listings](#state-tracking) separately. The two task formats are not interchangeable.
 
 ## Five-model state comparison
 

@@ -28,8 +28,10 @@ class _Decision(_Row):
     write: bool
 
 
-class _Sequence(_Writes, _Decision):
-    pass
+class _Sequence(_Writes):
+    # Constrained decoding follows field order: compute the trace before the decision.
+    taken: bool
+    write: bool
 
 
 class _Returns(_Row):

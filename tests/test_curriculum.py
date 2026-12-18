@@ -65,8 +65,12 @@ def test_controlled_runner_excludes_labels_and_scorer_penalizes_guesses(tmp_path
         system, question = payload['messages']
         assert system['role'] == 'system' and question['role'] == 'user'
         assert 'family' not in question['content'] and 'category' not in question['content']
+        target = answers[question['content']]
+        schema = payload['response_format']['json_schema']['schema']
+        # The model must be able to emit the same ordered fields as the training target.
+        assert list(schema['properties']) == schema['required'] == list(json.loads(target))
         return httpx.Response(200, json={'choices': [{'finish_reason': 'stop', 'message': {
-            'content': answers[question['content']],
+            'content': target,
         }}]})
 
     result = asyncio.run(run_curriculum(path, ModelConfig(provider='openai'),

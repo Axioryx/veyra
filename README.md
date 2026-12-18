@@ -6,7 +6,7 @@ Veyra is [Axioryx’s flagship research project](https://axioryx.github.io/veyra
 
 **This repository contains a workbench, not trained Veyra weights.** It replays archived evidence, inspects authorised files without executing them, and captures analyst-reviewed investigations. The [behaviour prediction pilot](evaluation/BEHAVIOUR.md) uses compiled benign Windows programs to check whether predictions agree with withheld run observations. The [Veyra-Bench protocol](evaluation/PROTOCOL.md) describes the full research plan.
 
-**Latest experiment:** [V5 scored 6/32 complete paths](evaluation/PROTOCOL.md#five-model-state-comparison), up from 5/32 for v4. The next experiment has a [400-task benchmark](evaluation/PROTOCOL.md#v6-transfer-benchmark) and a [10,000-example training curriculum](evaluation/BRANCH.md#v6-curriculum). Both are synthetic and reproducible. V6 has not been trained.
+**Latest experiment:** [Full v6 solved 4/80 complete sequences](evaluation/PROTOCOL.md#v6-results-on-vulkan), up from zero for the pilot. Across all 400 synthetic tasks it scored 144, versus 112 for the pilot and 32 for untuned Qwen3.5-4B. It missed all 12 corrupted traces. The [training curriculum](evaluation/BRANCH.md#v6-curriculum) and [benchmark](evaluation/PROTOCOL.md#v6-transfer-benchmark) are reproducible; these scores do not measure malware comprehension.
 
 ## Install
 
