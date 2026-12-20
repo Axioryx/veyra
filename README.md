@@ -6,7 +6,9 @@ Veyra is [Axioryx’s flagship research project](https://axioryx.github.io/veyra
 
 **This repository contains a workbench, not trained Veyra weights.** It replays archived evidence, inspects authorised files without executing them, and captures analyst-reviewed investigations. The [behaviour prediction pilot](evaluation/BEHAVIOUR.md) uses compiled benign Windows programs to check whether predictions agree with withheld run observations. The [Veyra-Bench protocol](evaluation/PROTOCOL.md) describes the full research plan.
 
-**Latest experiment:** [Full v6 solved 4/80 complete sequences](evaluation/PROTOCOL.md#v6-results-on-vulkan), up from zero for the pilot. Across all 400 synthetic tasks it scored 144, versus 112 for the pilot and 32 for untuned Qwen3.5-4B. It missed all 12 corrupted traces. The [training curriculum](evaluation/BRANCH.md#v6-curriculum) and [benchmark](evaluation/PROTOCOL.md#v6-transfer-benchmark) are reproducible; these scores do not measure malware comprehension.
+**Latest experiment:** The [v7 compiled pilot](evaluation/V7-PILOT.md) completed training, but neither checkpoint passed the mixed known/unknown checkpoint gate. Separately, a verifier fix raised exact paths from 6/8 to 8/8 in a two-program benign development check with the same checkpoints. That improvement came from the verifier, not the adapters.
+
+**Synthetic benchmark:** [Full v6 solved 4/80 complete sequences](evaluation/PROTOCOL.md#v6-results-on-vulkan), up from zero for the pilot. Across all 400 synthetic tasks it scored 144, versus 112 for the pilot and 32 for untuned Qwen3.5-4B. It missed all 12 corrupted traces. The [training curriculum](evaluation/BRANCH.md#v6-curriculum) and [benchmark](evaluation/PROTOCOL.md#v6-transfer-benchmark) are reproducible; these scores do not measure malware comprehension.
 
 ## Install
 
