@@ -37,6 +37,15 @@ def freeze(output: Path):
     emit(freeze_bridge(output))
 
 
+@app.command('freeze-holdout')
+@guard
+def freeze_holdout(output: Path):
+    """Build and freeze the Phase 4 self-written C holdout; the answer key stays under data/."""
+    from .holdout_lab import freeze_holdout as build
+
+    emit(build(output))
+
+
 @app.command('mixed-examples')
 @guard
 def mixed_examples(output: Path):

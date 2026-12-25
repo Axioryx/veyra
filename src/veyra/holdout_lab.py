@@ -1,0 +1,192 @@
+"""Phase 4 blind-holdout authoring from self-written C, through the bridge path.
+
+The shipped bridge_lab fixtures are self-authored and were available while the
+adapters trained, so they cannot serve as a blind holdout (evaluation/HOLDOUT.md).
+This module builds a SEPARATE holdout from new self-written C, compiled and
+checked by the same native oracle path, and freezes it under its own protocol
+tag with the answer key kept out of the tracked tree (``data/`` is git-ignored).
+
+It reuses bridge_lab's compile/observe/case helpers unchanged; the only new code
+here is the fixtures, their independent Python oracles, a source-contamination
+self-check against the shipped fixtures, and a separate freeze writer. The freeze
+is self-validating: every reference must score exact, an overclaim on a withheld
+slot must be rejected, authored source must stay below the near-duplicate
+threshold, and task shapes and instruction streams must be unique.
+
+This is the proven vertical slice; scaling to the full holdout adds more families
+and the independent-review workflow, not new pipeline code.
+"""
+
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from .behaviour_lab import _native_tools, _toolchain
+from .bridge_contract import Answer
+from .bridge_lab import _FINAL, _SOURCE, _STAGES, _case, _compile, _Fixture
+from .bridge_suite import (
+    _GROUP_NEAR,
+    SPLITS,
+    _rows,
+    _sha,
+    _shingles,
+    _source,
+    check_split_leakage,
+    encoded,
+    write_new_json,
+)
+from .bridge_verify import score_case
+
+PROTOCOL = 'phase4-holdout-slice'
+_WIRE = ('first', 'middle', 'final', 'result')
+_VIEWS = (('intact', None), ('missing-final', _FINAL), ('inversion', _FINAL))
+
+
+# ---- C-semantics oracle helpers -------------------------------------------
+# These independent oracles never consume C source, disassembly or native
+# output; _compile cross-checks them against the retained PE and raises on any
+# disagreement, so a wrong oracle fails the build loudly.
+def _i32(v: int) -> int:
+    v &= 0xFFFFFFFF
+    return v - 2**32 if v >= 2**31 else v
+
+
+def _cdiv(a: int, b: int) -> int:
+    q = abs(a) // abs(b)
+    return _i32(q if (a < 0) == (b < 0) else -q)
+
+
+def _cmod(a: int, b: int) -> int:
+    return _i32(a - _cdiv(a, b) * b)
+
+
+def _u32(x: int) -> int:
+    return x & 0xFFFFFFFF
+
+
+def _fold(x: int) -> tuple[int, ...]:
+    t = _cmod(x, 50)
+    first = _i32(t * 3 + 4)
+    middle = _i32(-first - 7) if first < 0 else _i32(_u32(first) ^ 0x11)
+    final = _i32(_cdiv(middle, 2)) if middle > 20 else _i32(middle + 100)
+    result = _i32(final + 11) if (_u32(x) & 1) else _i32(11 - final)
+    return first, middle, final, result
+
+
+def _sieve(x: int) -> tuple[int, ...]:
+    first = _i32(((_u32(x) >> 5) & 0x1FF) - 128)
+    middle = _i32(_cdiv(first + 3, 2)) if first >= 0 else _i32(first * 2)
+    val = _cmod(_i32(middle * middle), 37)
+    final = _i32((-1 if middle < 0 else 1) * val)
+    result = _i32(final - 5) if _cmod(x, 3) == 0 else _i32(final + 5)
+    return first, middle, final, result
+
+
+_STAGE_LAYOUT = ('The output holds the returns of stage_first, stage_middle and stage_final, '
+                 'in that order. The entry applies its own signed postprocessing.')
+HOLDOUT_FIXTURES = (
+    _Fixture('holdout-slice-fold', 'holdout', 'O1', _STAGES,
+             (-50, -1, 0, 7, 40), (-3, 13, 99), _WIRE, _STAGE_LAYOUT, _fold),
+    _Fixture('holdout-slice-sieve', 'holdout', 'O2', _STAGES,
+             (-256, -1, 0, 9, 300), (-7, 2, 64), _WIRE, _STAGE_LAYOUT, _sieve),
+)
+
+
+def _overclaim(answer: Answer) -> Answer:
+    """Turn the abstention on the withheld 'final' slot into a concrete guess."""
+    first = answer.paths[0]
+    claims = []
+    for claim in first.claims:
+        if claim.slot == 'final' and claim.mode == 'unknown':
+            claim = claim.model_copy(update={'value': 12345, 'mode': 'inferred', 'gap': None})
+        claims.append(claim)
+    patched = first.model_copy(update={'claims': claims})
+    return answer.model_copy(update={'paths': [patched, *answer.paths[1:]]})
+
+
+def _source_contamination() -> list[dict]:
+    """Max source-shingle Jaccard of each holdout fixture against every shipped one."""
+    mine = {fx.family: _source((_SOURCE / f'{fx.family}.c').read_text())
+            for fx in HOLDOUT_FIXTURES}
+    mine_shingles = {name: _shingles(tokens) for name, tokens in mine.items()}
+    rows = []
+    for family, shingles in mine_shingles.items():
+        worst = {'family': family, 'against': None, 'jaccard': 0.0}
+        for path in sorted(_SOURCE.glob('*.c')):
+            if path.stem in mine:
+                continue
+            other = _shingles(_source(path.read_text()))
+            common = len(shingles & other)
+            union = len(shingles) + len(other) - common
+            jaccard = common / union if union else 0.0
+            if jaccard > worst['jaccard']:
+                worst = {'family': family, 'against': path.stem, 'jaccard': round(jaccard, 4)}
+        rows.append(worst)
+    return rows
+
+
+def freeze_holdout(output: Path) -> dict:
+    """Compile, check and freeze the self-written C holdout; keys stay in data/."""
+    if output.exists() or output.is_symlink():
+        raise FileExistsError(output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    gcc, objdump = _native_tools()
+    driver = (_SOURCE / 'driver.h').read_bytes()
+    with TemporaryDirectory(prefix='holdout-', dir=output.parent) as tmp:
+        root = Path(tmp)
+        toolchain = _toolchain(gcc, objdump, root)
+        build = root / 'build'
+        build.mkdir()
+        built, cases, family_stats = [], [], []
+        for fixture in HOLDOUT_FIXTURES:
+            listing, observations, manifest = _compile(
+                gcc, objdump, build / fixture.family, fixture, toolchain, driver)
+            built.append((fixture, listing, observations, manifest))
+        for fixture, listing, observations, manifest in built:
+            views = [_case(fixture, listing, observations, toolchain, fixture.inputs, view, withheld)
+                     for view, withheld in _VIEWS]
+            for case in views:
+                if not score_case(case, case.reference)['exact']:
+                    raise ValueError(f'{case.task.id}: reference fails scoring.')
+            missing = next(case for case in views if case.view == 'missing-final')
+            if score_case(missing, _overclaim(missing.reference))['exact']:
+                raise ValueError(f'{fixture.family}: an overclaim on a withheld slot was accepted.')
+            cases.extend(views)
+            family_stats.append({
+                'family': fixture.family, 'optimization': fixture.optimization,
+                'binary_sha256': manifest['binary_sha256'],
+                'inputs': list(fixture.inputs), 'views': [v for v, _ in _VIEWS],
+                'slots': [slot.id for slot in views[0].task.slots],
+            })
+        contamination = _source_contamination()
+        for row in contamination:
+            if row['jaccard'] >= _GROUP_NEAR:
+                raise ValueError(f'{row["family"]}: source near-duplicate of shipped '
+                                 f'{row["against"]} (Jaccard {row["jaccard"]}).')
+        leakage = check_split_leakage(
+            {split: (cases if split == 'holdout' else []) for split in SPLITS},
+            sources={'holdout': {fx.family: (_SOURCE / f'{fx.family}.c').read_text()
+                                 for fx in HOLDOUT_FIXTURES}})
+        suite = root / 'suite'
+        for split in SPLITS:
+            (suite / split).mkdir(parents=True)
+            rows = cases if split == 'holdout' else []
+            (suite / split / 'tasks.jsonl').write_bytes(_rows(c.task.model_dump() for c in rows))
+            (suite / split / 'key.jsonl').write_bytes(_rows(
+                {'id': c.task.id, **c.model_dump(exclude={'task'})} for c in rows))
+        for fixture, _listing, _obs, _manifest in built:
+            dest = suite / 'artifacts' / 'holdout' / fixture.family
+            dest.mkdir(parents=True)
+            for name in ('fixture.c', 'disassembly.txt', 'observations.json'):
+                (dest / name).write_bytes((build / fixture.family / name).read_bytes())
+        files = {p.relative_to(suite).as_posix(): _sha(p.read_bytes())
+                 for p in sorted(suite.rglob('*')) if p.is_file()}
+        manifest = {
+            'format': 1, 'protocol': PROTOCOL, 'toolchain': toolchain,
+            'families': family_stats, 'views': [v for v, _ in _VIEWS],
+            'task_count': len(cases), 'source_contamination': contamination,
+            'near_duplicate_jaccard_threshold': _GROUP_NEAR, 'leakage': leakage,
+            'files': files, 'challenge': _sha(encoded(files)),
+        }
+        write_new_json(suite / 'manifest.json', manifest)
+        suite.rename(output)
+    return {k: v for k, v in manifest.items() if k != 'files'}

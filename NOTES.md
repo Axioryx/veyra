@@ -337,6 +337,17 @@ correct trace). Pattern matches v7 (also failed its gate). Nothing released; ada
       v1 format; headline metric = exact grounded claims where the verifier abstains; closes the
       two BRIDGE.md gaps (independent review, contamination control). Source decided: self-written
       C for the verifier-abstains core + permissively licensed OSS for breadth. NOT built.
+- [x] Vertical slice proven (2026-12-26). Two self-written C stage fixtures
+      (`holdout-slice-fold`, `holdout-slice-sieve`) through the full bridge path →
+      `src/veyra/holdout_lab.py` + `bridge_cli freeze-holdout`. Freeze lives under `data/`
+      (git-ignored, so keys stay out of tree; regenerates from fixtures + module, challenge
+      `415cf1c6…`). 6 cases (intact / missing-final / inversion) all score exact; overclaim on
+      the withheld `stage_final` body is rejected; missing-final abstains 10/10; inversion
+      recovers `final`/`result` from a recorded-result card (the verifier-abstains headline).
+      Source contamination vs every shipped fixture max 0.45 Jaccard (threshold 0.92).
+      Scaling friction: `bridge_lab._case` fact-builders branch per family
+      (`_compiled_facts`/`_stage_facts`/`_ledger_facts`), so new families must conform to the
+      stage-pipeline template or get new fact-builder code — the real work to reach 200.
 - [ ] Build Veyra-Bench 200-task set + a frozen, independently reviewed blind holdout.
 - [ ] Curate Veyra-Corpus 500–2,000 with provenance/rights + family-leakage checks.
 
