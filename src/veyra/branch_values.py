@@ -21,12 +21,16 @@ _STACK = re.compile(r'DWORD PTR \[(rbp|rsp)([+-]0x[0-9a-f]{1,4})?\]')
 _LEA = re.compile(
     r'\[([a-z][a-z0-9]*)(?:\*([1248])|\+([a-z][a-z0-9]*)\*([1248]))?([+-]0x[0-9a-f]+)?\]'
 )
-_SAVED = ('rbp', 'rbx', 'rsi')
+_SAVED = ('rbp', 'rbx', 'rsi', 'rdi')
 _REGS = {name: (name, 64) for name in ('rax', 'rcx', 'rdx', 'r8', 'rsp', *_SAVED)}
 _REGS.update({name: (base, 32) for name, base in (
     ('eax', 'rax'), ('ecx', 'rcx'), ('edx', 'rdx'), ('r8d', 'r8'),
-    ('ebx', 'rbx'), ('esi', 'rsi'),
+    ('ebx', 'rbx'), ('esi', 'rsi'), ('edi', 'rdi'), ('ebp', 'rbp'),
 )})
+_LOW_BYTE = {reg: base for reg, base in (
+    ('al', 'eax'), ('cl', 'ecx'), ('dl', 'edx'), ('r8b', 'r8d'),
+    ('bl', 'ebx'), ('sil', 'esi'), ('dil', 'edi'), ('bpl', 'ebp'),
+)}
 _BINARY = {'add': add, 'sub': sub, 'and': and_, 'or': or_, 'xor': xor}
 _RELATIONS: dict[str, tuple[Callable[[int, int], bool], bool]] = {
     'e': (eq, False), 'ne': (ne, False), 'l': (lt, True), 'le': (le, True),
@@ -276,11 +280,11 @@ class _Machine:
             case 'test', [dst, src] if dst == src and dst in _REGS:
                 # TEST reg,reg sets the modeled flags as CMP reg,0 does.
                 self.condition = self._read_reg(dst), 0, _width(dst)
-            case 'test', ['al', mask] if _IMM.fullmatch(mask):
+            case 'test', [low, mask] if low in _LOW_BYTE and _IMM.fullmatch(mask):
                 value = _number(mask)
                 if not -128 <= value <= 255:
                     raise _Unsupported
-                self.condition = self._read_reg('eax') & value & 0xff, 0, 8
+                self.condition = self._read_reg(_LOW_BYTE[low]) & value & 0xff, 0, 8
             case 'neg', [dst] if dst in _REGS:
                 self._write(dst, -self._read_reg(dst))
                 self.condition = None
@@ -317,6 +321,19 @@ class _Machine:
                 self._write(dst, value << shift if op == 'shl' else value >> shift)
                 if shift:
                     self.condition = None
+            case op, [dst, src] if op.startswith('cmov') and dst in _REGS and src in _REGS:
+                bits = _width(dst)
+                if bits != _width(src):
+                    raise _Unsupported
+                if self._compare(op[4:]):
+                    self._write(dst, self._read(src, bits))
+            case 'sbb', [dst, src] if dst == src and dst in _REGS:
+                self._write(dst, -int(self._compare('b')))
+                self.condition = None
+            case 'imul', [dst, src] if dst in _REGS and src in _REGS:
+                bits = _width(dst)
+                self._write(dst, self._read(dst, bits) * self._read(src, bits))
+                self.condition = None
             case 'imul', [dst, src, imm] if dst in _REGS and _IMM.fullmatch(imm):
                 bits = _width(dst)
                 self._write(dst, self._read(src, bits) * self._read(imm, bits))
@@ -351,10 +368,6 @@ class _Machine:
                 target = block.indices[_target(args[0])]
                 if op == 'jmp' or self._compare(op[1:]):
                     index = target
-            elif op.startswith('cmov') and len(args) == 2 and all(arg in _REGS for arg in args):
-                dst, src = args
-                if self._compare(op[4:]):
-                    self._write(dst, self._read(src, _width(dst)))
             else:
                 self._step_data(op, args)
         raise _Unsupported

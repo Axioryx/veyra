@@ -38,6 +38,28 @@ _TRANSFER = (
 
 def capture_state(*, transfer: bool = False) -> dict:
     """Compile only fixed sources. Compare native steps, caller, jump and marker to references."""
+    return _capture_programs(_TRANSFER if transfer else _PROGRAMS)
+
+
+def capture_fresh_state() -> dict:
+    """V7 holdout: fixed before training, including equalities and same-outcome pairs."""
+    return _capture_programs((
+        ('key-discount', '(input ^ 77) - (input >> 2)', 90, True, ((8, 67), (41, 90))),
+        ('bucket-cost', '((input + 19) & 63) * (input - 23)', 17, False,
+         ((13, -320), (49, 104))),
+        ('bit-balance', '((input >> 1) ^ 53) + (input & 29)', 31, True, ((24, 81), (76, 31))),
+        ('rebate-factor', '((input & 55) - 27) * (input ^ 39)', 96, False,
+         ((12, -989), (47, 96))),
+        ('slice-loss', '((input ^ 94) & 61) - (input >> 3)', 44, False, ((7, 25), (50, 38))),
+        ('rate-code', '((input - 33) ^ 51) * (input >> 2)', 490, True,
+         ((35, 392), (62, 690))),
+        ('tier-band', '((input + 47) >> 3) ^ (input & 27)', 5, False, ((3, 5), (59, 22))),
+        ('margin-factor', '((input - 19) * (input ^ 69)) - 17', 205, True,
+         ((22, 232), (65, 167))),
+    ))
+
+
+def _capture_programs(programs: tuple) -> dict:
     gcc, objdump = _native_tools()
     gdb = _path_tool('gdb.exe')
     if gdb is None:
@@ -47,7 +69,6 @@ def capture_state(*, transfer: bool = False) -> dict:
         root = Path(temp)
         toolchain = _toolchain(gcc, objdump, root)
         debugger = _run([gdb, '--version'], root, 'Checking GDB', keep_stdout=True)
-        programs = _TRANSFER if transfer else _PROGRAMS
         for family, expression, threshold, on_taken, targets in programs:
             source = _branch_source('jl', threshold, expression, on_taken)
             fixture = _Fixture(family, source, 0, tuple(x for x, _ in targets),

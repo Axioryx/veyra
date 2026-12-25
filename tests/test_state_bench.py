@@ -75,13 +75,16 @@ def test_first_error_despite_correct_return_and_reversed_inputs(tmp_path, captur
                                   'expected': 16, 'predicted': 7}
 
 
-def test_recovery_distinct_from_unsupported_guess(tmp_path, capture, submission):
+def test_forward_paths_verified_without_fallback(tmp_path, capture, submission):
     submission['answers'][0]['predictions'][0]['values'] = [None, 4, 4]
     submission['answers'][2]['predictions'][0]['write'] = True
     report = score_state(capture, _write(tmp_path / 'answers.json', submission))
     assert report['missing'] == {'inputs': 4, 'abstained': 3, 'unsupported_claims': 1}
-    assert report['fallback']['unsupported'] == report['fallback']['recovered'] == 4
-    assert report['fallback']['recovered_with_trace'] == 3
+    # The verifier now computes every forward path statically, so no answer is
+    # credited through the unsupported-evidence fallback.
+    assert report['fallback']['inputs'] == report['fallback']['static_correct'] == 4
+    assert report['fallback']['unsupported'] == report['fallback']['recovered'] == 0
+    assert report['fallback']['recovered_with_trace'] == report['fallback']['wrong_fallback'] == 0
     assert report['by_operation']['mov']['first_errors'] == 1
 
 

@@ -3,7 +3,6 @@
 import hashlib
 import json
 import operator
-import re
 from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -26,7 +25,7 @@ from .branch_corpus import _assembly_key, _Example, _observe_branch
 from .branch_trace import TraceAnswer, validate_trace
 from .evidence import read_bytes
 from .state_bench import _INSTRUCTIONS, _checkpoints, prepare_state
-from .state_controls import _STEP, _operands, prepare_controls
+from .state_controls import _LEA, _STEP, _operands, prepare_controls
 
 _SEQUENCE = (
     'Trace this straight-line prefix of transform_input with the given ECX input. '
@@ -141,8 +140,10 @@ def _verify_step(text, before, expected):
     op, args = text.split(' ', 1)
     dest, src = args.split(',')
     if op == 'lea':
-        base, offset = re.fullmatch(r'\[(\w+)([+-]0x[0-9a-f]+)\]', src).groups()
-        value = before[base] + int(offset, 0)
+        base, index, scale, offset = _LEA.fullmatch(src).groups()
+        value = before[base] + (before[index] * int(scale) if index else 0)
+        if offset:
+            value += int(offset, 0)
     else:
         operand = before[src] if src in before else int(src, 0)
         functions = {'xor': operator.xor, 'and': operator.and_, 'sub': operator.sub,

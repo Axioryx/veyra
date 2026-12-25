@@ -5,7 +5,17 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from .branch_values import _CONDITIONS, _STACK_BASE, _Block, _Insn, _Machine, _signed, _Unsupported
+from .branch_values import (
+    _CONDITIONS,
+    _IMM,
+    _REGS,
+    _STACK_BASE,
+    _Block,
+    _Insn,
+    _Machine,
+    _signed,
+    _Unsupported,
+)
 from .evidence import read_bytes
 
 _SYMBOL = re.compile(r'[A-Za-z_.$][A-Za-z0-9_.$@-]{0,127}')
@@ -16,6 +26,9 @@ _RAW_BYTE = re.compile(r'[0-9a-fA-F]{2}')
 _FORMAT = re.compile(r'(?m)^\S.*:\s+file format pei-x86-64\s*$')
 _DEPTH = 4
 _JUMPS = frozenset(f'j{suffix}' for suffix in _CONDITIONS)
+_OUTPUT = re.compile(r'DWORD PTR \[([a-z0-9]+)(\+0x[0-9a-f]{1,4})?\]')
+_VOLATILE = ('rax', 'rcx', 'rdx', 'r8', 'r9', 'r10', 'r11')
+_ALL_BITS = (1 << 64) - 1
 
 
 def _address(token: str) -> str:
@@ -125,18 +138,168 @@ def _parse_program(text: str, digest: str, entry: str, target: str | None) -> Pr
     return Program(digest, select(entry), select(target) if target else None, usable, names)
 
 
-def trace_function_returns(listing: str, inputs: list[int]) -> list[dict]:
-    """Interpret scoped, headerless objdump text from one benchmark listing in isolation."""
+def _trace_program(listing: str) -> Program:
     if len(listing) > 10_000:
         raise ValueError('Cross-function listing exceeds the evidence limit.')
-    program = _parse_program(listing, hashlib.sha256(listing.encode()).hexdigest(), 'entry', None)
+    return _parse_program(listing, hashlib.sha256(listing.encode()).hexdigest(), 'entry', None)
+
+
+def trace_function_returns(listing: str, inputs: list[int]) -> list[dict]:
+    """Interpret scoped, headerless objdump text from one benchmark listing in isolation."""
+    program = _trace_program(listing)
     return [verify_input(program, value) for value in inputs]
+
+
+class _PrefixMachine(_Machine):
+    """Model only bounded DWORD stores via a declared, write-only output pointer in RDX."""
+
+    def __init__(self, value: int, output_words: int, opaque: str | None = None):
+        super().__init__(value)
+        self.output_extent = output_words * 4
+        self.pointers = {'rdx'} if output_words else set()
+        self.return_sources: dict[str, str] = {}
+        self.opaque = opaque
+        # For a non-concrete register, only these bits may be one. A bit in
+        # this mask is not a known one. Concrete registers live in self.regs.
+        self.possible_ones: dict[str, int] = {}
+        self.flag_return_source: str | None = None
+
+    def _forget(self, base: str, possible_ones: int = _ALL_BITS) -> None:
+        self.regs.pop(base, None)
+        self.return_sources.pop(base, None)
+        self.pointers.discard(base)
+        self.possible_ones[base] = possible_ones
+
+    def _depends_on_opaque(self, reg: str) -> bool:
+        return reg in _REGS and _REGS[reg][0] in self.possible_ones
+
+    def _possible_ones(self, operand: str, bits: int) -> int:
+        if self._depends_on_opaque(operand):
+            return self.possible_ones[_REGS[operand][0]] & ((1 << bits) - 1)
+        return self._read(operand, bits)
+
+    def _write_masked(self, dst: str, possible_ones: int) -> None:
+        # A width-truncated mask also models the implicit zero-extension of
+        # a 32-bit destination.
+        if possible_ones:
+            self._forget(_REGS[dst][0], possible_ones)
+        else:
+            self._write(dst, 0)
+
+    def skip_opaque_call(self) -> None:
+        # The contract promises normal ABI return without mutation of caller memory.
+        # It does NOT promise any particular result, volatile register, or flag.
+        for base in _VOLATILE:
+            self._forget(base)
+        self.condition = None
+        self.flag_return_source = None
+
+    def _write(self, token: str, value: int) -> None:
+        if token in _REGS:
+            base = _REGS[token][0]
+            self.pointers.discard(base)
+            self.possible_ones.pop(base, None)
+            self.return_sources.pop(base, None)
+        super()._write(token, value)
+
+    def _step_data(self, op: str, args: list[str]) -> None:
+        if op == 'test' and len(args) == 2 and args[0] == args[1] and args[0] in _REGS:
+            self.flag_return_source = self.return_sources.get(_REGS[args[0]][0])
+            if self._depends_on_opaque(args[0]):
+                self.condition = None
+                return
+        elif op not in ('mov', 'lea', 'movsxd', 'nop', 'push', 'pop') and not op.startswith('cmov'):
+            self.flag_return_source = None
+        if self.opaque and op == 'and' and len(args) == 2 and args[0] in _REGS:
+            dst, src = args
+            base, bits = _REGS[dst]
+            valid_source = _REGS[src][1] == bits if src in _REGS else _IMM.fullmatch(src)
+            if (base != 'rsp' and valid_source
+                    and (self._depends_on_opaque(dst) or self._depends_on_opaque(src))):
+                possible_ones = self._possible_ones(dst, bits) & self._possible_ones(src, bits)
+                self._write_masked(dst, possible_ones)
+                # AND-zero and CMP 0,0 agree for the condition codes modeled here.
+                self.condition = None if possible_ones else (0, 0, bits)
+                return
+        if self.opaque and len(args) == 2 and all(reg in _REGS for reg in args):
+            dst, src = args
+            base, bits = _REGS[dst]
+            same_width = bits == _REGS[src][1]
+            if (same_width and base != 'rsp'
+                    and (op == 'add' and any(self._depends_on_opaque(reg) for reg in args)
+                         or op.startswith('cmov') and op[4:] in _CONDITIONS
+                         and (self.condition is None or
+                              self._compare(op[4:]) and self._depends_on_opaque(src)))):
+                self._forget(base)
+                if op == 'add':
+                    self.condition = None
+                return
+        if op == 'mov' and len(args) == 2:
+            dst, src = args
+            if src in self.pointers:
+                if dst == 'rsp' or _REGS.get(dst) != (dst, 64):
+                    raise _Unsupported('output pointer escapes the replay subset')
+                self.regs.pop(dst, None)
+                self.return_sources.pop(dst, None)
+                self.possible_ones.pop(dst, None)
+                self.pointers.add(dst)
+                return
+            output = _OUTPUT.fullmatch(dst)
+            if output and output[1] in self.pointers:
+                offset = int(output[2] or '0', 16)
+                if offset % 4 or offset + 4 > self.output_extent:
+                    raise _Unsupported('store outside the declared output buffer')
+                # A bounded store of an unknown value is safe in this write-only region.
+                if not (self._depends_on_opaque(src) and _REGS[src][1] == 32):
+                    self._read(src, 32)
+                return
+            if dst in _REGS and src in _REGS:
+                base, bits = _REGS[dst]
+                if self._depends_on_opaque(src) and base != 'rsp' and bits == _REGS[src][1]:
+                    self._write_masked(dst, self._possible_ones(src, bits))
+                    return
+                origin = self.return_sources.get(_REGS[src][0])
+                super()._step_data(op, args)
+                if origin:
+                    self.return_sources[_REGS[dst][0]] = origin
+                return
+        if op == 'pop' and len(args) == 1:
+            self.return_sources.pop(args[0], None)
+            self.possible_ones.pop(args[0], None)
+        if op in ('push', 'pop') and len(args) == 1 and args[0] in self.pointers:
+            if op == 'push':
+                raise _Unsupported('output pointer escapes the replay subset')
+            self.pointers.remove(args[0])
+        super()._step_data(op, args)
+
+
+def trace_function_prefix(listing: str, inputs: list[int], *, output_words: int = 0) -> list[dict]:
+    """Trace ABI arguments and returns without executing the binary or reading its output."""
+    if not 0 <= output_words <= 64:
+        raise ValueError('A modeled output buffer may have at most 64 DWORDs.')
+    program = _trace_program(listing)
+    return [_verify(program, value, _PrefixMachine(value, output_words)) for value in inputs]
+
+
+def trace_contract_prefix(listing: str, inputs: list[int], *, output_words: int,
+                          opaque: str) -> list[dict]:
+    """Replay under an explicit pure, normally returning ABI contract for one absent helper."""
+    if not 0 <= output_words <= 64 or not _SYMBOL.fullmatch(opaque):
+        raise ValueError('Invalid opaque-call replay contract.')
+    program = _trace_program(listing)
+    if opaque in program.names.values():
+        raise ValueError('An opaque call contract cannot replace a listed implementation.')
+    return [_verify(program, value, _PrefixMachine(value, output_words, opaque)) for value in inputs]
 
 
 def verify_input(program: Program, value: int) -> dict:
     """Check reachability, or trace the entry return when no target is selected."""
-    machine = _Machine(value)
+    return _verify(program, value, _Machine(value))
+
+
+def _verify(program: Program, value: int, machine: _Machine) -> dict:
     tracing = program.target is None
+    prefix = machine if isinstance(machine, _PrefixMachine) else None
     frames: list[tuple[str, int, int]] = []
     evidence = []
     body, index, sp = program.entry, 0, _STACK_BASE
@@ -147,8 +310,12 @@ def verify_input(program: Program, value: int) -> dict:
         if tracing:
             if reason:
                 evidence.append({'address': site, 'kind': 'gap', 'detail': reason})
-            return {'input': value, 'events': evidence, 'stop': site,
-                    'result': None if reason else _signed(machine._read_reg('eax'), 32)}
+            eax = machine.regs.get('rax')
+            result = {'input': value, 'events': evidence, 'stop': site,
+                      'result': None if reason or eax is None else _signed(eax, 32)}
+            if prefix is not None:
+                result['completed'] = reason is None
+            return result
         evidence.append({'address': site, 'kind': 'gap' if reason else 'terminal',
                          'detail': reason or finding})
         citations = ([decisive, site] if reason is None and decisive is not None else [site])
@@ -166,12 +333,16 @@ def verify_input(program: Program, value: int) -> dict:
             if op == 'ret' and not args:
                 if machine.regs['rsp'] != sp or any(i in machine.stack for i in machine._stack_range(sp, 8)):
                     raise _Unsupported('unverified return stack state')
-                if tracing and 'rax' not in machine.regs:
+                if (tracing and 'rax' not in machine.regs
+                        and not (prefix is not None and prefix._depends_on_opaque('eax'))):
                     raise _Unsupported('return value is unknown')
                 if not frames:
                     return finish('returns_without_target')
                 eax = machine.regs.get('rax')
-                event = {'address': site, 'kind': 'return', 'function': program.names.get(body),
+                function = program.names.get(body)
+                if function and prefix is not None and eax is not None:
+                    prefix.return_sources['rax'] = function
+                event = {'address': site, 'kind': 'return', 'function': function,
                          'eax': None if eax is None else _signed(eax, 32)}
                 if tracing:
                     event['saved'] = {name: _signed(machine._read_reg(name), 32)
@@ -191,11 +362,27 @@ def verify_input(program: Program, value: int) -> dict:
                 call = {'address': site, 'kind': 'call', 'callee': destination,
                         'function': program.names.get(destination)}
                 if tracing:
-                    call['ecx'] = _signed(machine._read_reg('ecx'), 32)
+                    if prefix is not None:
+                        # An unknown or pointer-valued argument is not a numeric observation.
+                        for reg in ('ecx', 'edx'):
+                            base = _REGS[reg][0]
+                            if base in machine.regs:
+                                call[reg] = _signed(machine._read_reg(reg), 32)
+                                if source := prefix.return_sources.get(base):
+                                    call[f'{reg}_return_source'] = source
+                    else:
+                        call['ecx'] = _signed(machine._read_reg('ecx'), 32)
                     if destination not in program.blocks:
                         # The annotation identifies the missing dependency, never its return.
                         label = args[0].partition(' <')[2].removesuffix('>')
                         call['function'] = label if _SYMBOL.fullmatch(label) else None
+                        if prefix is not None:
+                            call['missing_body'] = True
+                            if prefix.opaque and call['function'] == prefix.opaque:
+                                call['opaque'] = True
+                                evidence.append(call)
+                                prefix.skip_opaque_call()
+                                continue
                         evidence.append(call)
                 if destination not in program.blocks:
                     raise _Unsupported('direct callee body is unavailable')
@@ -215,15 +402,21 @@ def verify_input(program: Program, value: int) -> dict:
                 if taken:
                     index = block.indices[destination]
                 decisive = site
-                evidence.append({'address': site, 'kind': 'branch', 'mnemonic': op,
-                                 'taken': taken, 'successor': block.code[index].address})
+                branch = {'address': site, 'kind': 'branch', 'mnemonic': op,
+                          'taken': taken, 'successor': block.code[index].address}
+                if prefix is not None:
+                    branch['in_entry'] = not frames
+                    branch['flag_return_source'] = prefix.flag_return_source
+                evidence.append(branch)
             else:
                 caller = (tracing and not frames and args and args[0] not in ('rsp', 'rbp')
                           and op not in ('push', 'pop', 'cmp', 'test'))
                 if caller:
                     operation = {'address': site, 'kind': 'caller',
                                  'instruction': f'{op} {",".join(args)}'}
-                    if op in ('add', 'sub') and len(args) == 2 and args[0] == 'eax':
+                    if (op in ('add', 'sub') and len(args) == 2 and args[0] == 'eax'
+                            and not (prefix is not None and any(
+                                prefix._depends_on_opaque(reg) for reg in args))):
                         # Snapshot before EAX is overwritten, including restored register sources.
                         operation['operands'] = [_signed(machine._read(arg, 32), 32)
                                                  for arg in args]

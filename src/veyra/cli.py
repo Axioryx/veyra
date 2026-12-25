@@ -45,8 +45,15 @@ from .cross_function_lab import capture_cross_function
 from .curriculum_archive import build_archive, validate_archive
 from .curriculum_bench import freeze as freeze_curriculum
 from .curriculum_bench import run_curriculum, score_curriculum
+from .curriculum_cot_archive import build_archive as build_cot_archive
+from .curriculum_cot_archive import validate_archive as validate_cot_archive
+from .curriculum_cot_bench import freeze as freeze_cot
+from .curriculum_cot_bench import run as run_cot
+from .curriculum_cot_bench import score as score_cot
 from .disassembly_bench import freeze_disassembly, run_disassembly_benchmark
 from .disassembly_report import ReviewMode, build_disassembly_report, render_disassembly_report
+from .hybrid_bench import freeze_hybrid
+from .hybrid_corpus import build_hybrid, validate_hybrid
 from .llm import ModelConfig
 from .program_bench import Split, export_tasks, score_program
 from .state_bench import prepare_state, run_state, score_state
@@ -67,6 +74,7 @@ behaviour_bench = typer.Typer(no_args_is_help=True)
 branch_bench = typer.Typer(no_args_is_help=True)
 cross_function_bench = typer.Typer(no_args_is_help=True)
 curriculum_bench = typer.Typer(no_args_is_help=True)
+curriculum_cot_bench = typer.Typer(no_args_is_help=True)
 disassembly_bench = typer.Typer(no_args_is_help=True)
 state_bench = typer.Typer(no_args_is_help=True)
 value_bench = typer.Typer(no_args_is_help=True)
@@ -74,6 +82,7 @@ benchmark.add_typer(behaviour_bench, name='behaviour')
 benchmark.add_typer(branch_bench, name='branch')
 benchmark.add_typer(cross_function_bench, name='cross-function')
 benchmark.add_typer(curriculum_bench, name='curriculum')
+benchmark.add_typer(curriculum_cot_bench, name='curriculum-cot')
 benchmark.add_typer(disassembly_bench, name='disassembly')
 benchmark.add_typer(state_bench, name='state')
 benchmark.add_typer(value_bench, name='value')
@@ -296,6 +305,34 @@ def validate_curriculum(archive: Path, benchmark: Annotated[Path, typer.Option()
     emit(validate_archive(benchmark, archive))
 
 
+@datasets.command('build-curriculum-cot')
+@guard
+def build_curriculum_cot(output: Path, benchmark: Annotated[Path, typer.Option()]):
+    """Generate and natively check the V8 process-supervised ZIP against a frozen benchmark."""
+    emit(build_cot_archive(benchmark, output))
+
+
+@train.command('validate-curriculum-cot')
+@guard
+def validate_curriculum_cot(archive: Path, benchmark: Annotated[Path, typer.Option()]):
+    """Recompute V8 labels (work trace stripped) and compare the uploaded archive."""
+    emit(validate_cot_archive(benchmark, archive))
+
+
+@datasets.command('build-hybrid')
+@guard
+def build_hybrid_data(output: Path, benchmark: Annotated[Path, typer.Option()]):
+    """Capture bundled Windows programs and build the v7 training ZIP."""
+    emit(build_hybrid(output, benchmark))
+
+
+@train.command('validate-hybrid')
+@guard
+def validate_hybrid_data(directory: Path, benchmark: Annotated[Path, typer.Option()]):
+    """Check the v7 archive against native observations and frozen holdouts."""
+    emit(validate_hybrid(directory, benchmark))
+
+
 @datasets.command('build-transitions')
 @guard
 def build_transition_data(
@@ -384,6 +421,16 @@ def _write_benchmark_json(path: Path, payload: dict):
         file.write('\n')
 
 
+@benchmark.command('freeze-hybrid')
+@guard
+def freeze_v7(
+    output: Path, original: Annotated[Path, typer.Option()], transfer: Annotated[Path, typer.Option()],
+    prior_cross: Annotated[list[Path] | None, typer.Option()] = None,
+):
+    """Freeze fresh compiled Windows state and cross-function tasks before training."""
+    emit(freeze_hybrid(output, original, transfer, prior_cross or []))
+
+
 @curriculum_bench.command('freeze')
 @guard
 def freeze_v6(output: Path):
@@ -405,6 +452,29 @@ def run_v6(prompts: Path, output: Path):
 def score_v6(benchmark: Path, predictions: Path):
     """Score exact answers, state tracking, equality cases and missing evidence."""
     emit(score_curriculum(benchmark, predictions))
+
+
+@curriculum_cot_bench.command('freeze')
+@guard
+def freeze_v8(output: Path):
+    """Freeze the V8 process-supervised benchmark (work trace in the frozen labels)."""
+    emit(freeze_cot(output))
+
+
+@curriculum_cot_bench.command('run')
+@guard
+def run_v8(prompts: Path, output: Path):
+    """Submit the frozen V8 questions to a trusted loopback chat server without a key."""
+    if output.exists():
+        raise FileExistsError(output)
+    _write_benchmark_json(output, asyncio.run(run_cot(prompts, model_config())))
+
+
+@curriculum_cot_bench.command('score')
+@guard
+def score_v8(benchmark: Path, predictions: Path):
+    """Score V8 answers (work stripped) plus the self-consistency of each work trace."""
+    emit(score_cot(benchmark, predictions))
 
 
 @behaviour_bench.command('capture')

@@ -19,6 +19,7 @@ _STEP = (
     'destination register AFTER the instruction. Use null only if unknown. JSON only, no tools.'
 )
 _SLOT = 'DWORD PTR [rbp+0x10]'
+_LEA = re.compile(r'\[(r[acd]x)(?:\+(r[acd]x)\*([1248]))?([+-]0x[0-9a-f]+)?\]')
 
 
 class _Solo(_Task):
@@ -71,13 +72,16 @@ def _operands(listing: str, x: int, steps: dict[str, int | None]):
         dest, _, src = args.partition(',')
         if dest not in ('eax', 'edx', 'ecx') or steps.get(address) is None:
             raise ValueError(f'Unsupported register checkpoint at {address}.')
-        if op == 'lea' and (match := re.fullmatch(r'\[(r[acd]x)[+-]0x[0-9a-f]+\]', src)):
+        if op == 'lea' and (match := _LEA.fullmatch(src)):
             # Only the low 32 address bits affect these LEA destinations.
-            base = match[1]
-            reg = 'e' + base[1:]
-            if reg not in registers:
-                raise ValueError('Missing LEA base in observed register history.')
-            before = {base: registers[reg] & 0xffffffff}
+            before = {}
+            for source in match.group(1, 2):
+                if source is None:
+                    continue
+                reg = 'e' + source[1:]
+                if reg not in registers:
+                    raise ValueError('Missing LEA register in observed register history.')
+                before[source] = registers[reg] & 0xffffffff
         elif op in ('mov', 'xor', 'add', 'sub', 'and', 'sar', 'imul'):
             names = [] if op == 'mov' else [dest]
             if not re.fullmatch(r'0x[0-9a-f]+|[0-9]+', src):

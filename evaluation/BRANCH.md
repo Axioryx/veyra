@@ -202,6 +202,22 @@ Use only `veyra_branch_colab_inputs.zip` as private Kaggle input. With the defau
 examples and 336 updates. Use **Save Version → Save & Run All** for a background run.
 Reserve new program families for the next independent test.
 
+## V7 hybrid corpus
+
+V7 uses compiled benign Windows x64 arithmetic programs to address the gap between isolated instruction accuracy and complete path reconstruction. It trains on 15,000 examples and validates on 1,500, holding out entire families, binaries and normalised listings. The corpus combines full paths, debugger traces, isolated arithmetic, cross-function calls, signed branches, missing helpers, trace audits and paired inputs. Cross-function references are checked against both instrumented and clean executions. The programs and marker writes are controlled fixtures, not malware.
+
+With Python 3.12+, uv and MinGW-w64 GCC, objdump and GDB on PATH, run from the repository root. Supply the existing captures you want to preserve as regression suites:
+
+```sh
+uv run --locked veyra benchmark freeze-hybrid data/v7/bench --original data/state/capture.json --transfer data/state-transfer/capture.json --prior-cross data/cross-function/capture.json --prior-cross data/cross-holdout-01/capture.json
+uv run --locked veyra dataset build-hybrid data/v7/corpus --benchmark data/v7/bench
+uv run --locked veyra train validate-hybrid data/v7/corpus --benchmark data/v7/bench
+```
+
+The fresh state suite contains eight new program families, each built with `-O0` and `-O2`; the fresh cross-function suite contains four new families. Use `benchmark state run` and `benchmark state run-controls` with the fresh prompt files, and `benchmark cross-function run` with the cross-function prompts. Score against the corresponding local `capture.json` files. Paired orderings are repeated views, not independent cases. Compare against v5 on the same prompts before claiming transfer.
+
+Attach only `data/v7/corpus/veyra_branch_colab_inputs.zip` to a private Kaggle notebook. Pin the SHA-256 of the ZIP's `manifest.json` in `V7_MANIFEST_SHA256` in the [training notebook](../training/veyra_branch_colab.ipynb). Do not upload `observations.json` or the frozen benchmark directory. Choose **Save & Run All (Commit)** on a free T4 to train independently of your browser. V7 starts from the same pinned base as v6 and defaults to one pass (3,750 updates). If it reaches its session time limit, preserve the private checkpoints and resume as described in the notebook.
+
 ## V6 curriculum
 
 [Download the notebook input ZIP](https://github.com/Axioryx/veyra/raw/main/training/veyra_branch_colab_inputs.zip) · [Training notebook](../training/veyra_branch_colab.ipynb) · [Frozen benchmark](PROTOCOL.md#v6-transfer-benchmark)
