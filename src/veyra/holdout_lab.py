@@ -31,6 +31,7 @@ from .bridge_suite import (
     _sha,
     _shingles,
     _source,
+    _task_shape,
     check_split_leakage,
     encoded,
     write_new_json,
@@ -190,6 +191,42 @@ def _discrimination(views: list) -> list[dict]:
     return stats
 
 
+def _jaccard(a: frozenset, b: frozenset) -> float:
+    common = len(a & b)
+    union = len(a) + len(b) - common
+    return common / union if union else 0.0
+
+
+def _intra_holdout(cases: list) -> dict:
+    """Near-duplicate check among the holdout families themselves. The shared
+    check_split_leakage only compares across splits, and every holdout case sits in
+    the one holdout split, so family-vs-family similarity would otherwise go
+    unchecked as the suite scales. Guards both source and normalised task shape."""
+    sources = {fx.family: _shingles(_source((_SOURCE / f'{fx.family}.c').read_text()))
+               for fx in HOLDOUT_FIXTURES}
+    families, source_max = list(sources), 0.0
+    for i, a in enumerate(families):
+        for b in families[:i]:
+            j = _jaccard(sources[a], sources[b])
+            if j >= _GROUP_NEAR:
+                raise ValueError(f'Holdout families {a} and {b} are source '
+                                 f'near-duplicates (Jaccard {round(j, 4)}).')
+            source_max = max(source_max, j)
+    shapes = [(c.family, c.task.id, _shingles(_task_shape(c.task))) for c in cases]
+    shape_max = 0.0
+    for i, (fam, tid, sh) in enumerate(shapes):
+        for ofam, otid, osh in shapes[:i]:
+            if fam == ofam:
+                continue
+            j = _jaccard(sh, osh)
+            if j >= _GROUP_NEAR:
+                raise ValueError(f'Holdout tasks {otid} and {tid} are shape '
+                                 f'near-duplicates (Jaccard {round(j, 4)}).')
+            shape_max = max(shape_max, j)
+    return {'source_jaccard_max': round(source_max, 4),
+            'task_shape_jaccard_max': round(shape_max, 4)}
+
+
 def _source_contamination() -> list[dict]:
     """Max source-shingle Jaccard of each holdout fixture against every shipped one."""
     mine = {fx.family: _source((_SOURCE / f'{fx.family}.c').read_text())
@@ -250,6 +287,7 @@ def freeze_holdout(output: Path) -> dict:
             if row['jaccard'] >= _GROUP_NEAR:
                 raise ValueError(f'{row["family"]}: source near-duplicate of shipped '
                                  f'{row["against"]} (Jaccard {row["jaccard"]}).')
+        intra_holdout = _intra_holdout(cases)
         leakage = check_split_leakage(
             {split: (cases if split == 'holdout' else []) for split in SPLITS},
             sources={'holdout': {fx.family: (_SOURCE / f'{fx.family}.c').read_text()
@@ -274,6 +312,7 @@ def freeze_holdout(output: Path) -> dict:
             'families': family_stats,
             'views': sorted({v for views in _VIEWS.values() for v, _ in views}),
             'task_count': len(cases), 'source_contamination': contamination,
+            'intra_holdout_near_duplicate': intra_holdout,
             'near_duplicate_jaccard_threshold': _GROUP_NEAR, 'leakage': leakage,
             'discrimination': {
                 'view_kinds': dict(sorted(kinds.items())),
