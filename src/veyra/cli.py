@@ -50,6 +50,11 @@ from .curriculum_cot_archive import validate_archive as validate_cot_archive
 from .curriculum_cot_bench import freeze as freeze_cot
 from .curriculum_cot_bench import run as run_cot
 from .curriculum_cot_bench import score as score_cot
+from .curriculum_route_archive import build_archive as build_route_archive
+from .curriculum_route_archive import validate_archive as validate_route_archive
+from .curriculum_route_bench import freeze as freeze_route
+from .curriculum_route_bench import run as run_route
+from .curriculum_route_bench import score as score_route
 from .disassembly_bench import freeze_disassembly, run_disassembly_benchmark
 from .disassembly_report import ReviewMode, build_disassembly_report, render_disassembly_report
 from .hybrid_bench import freeze_hybrid
@@ -75,6 +80,7 @@ branch_bench = typer.Typer(no_args_is_help=True)
 cross_function_bench = typer.Typer(no_args_is_help=True)
 curriculum_bench = typer.Typer(no_args_is_help=True)
 curriculum_cot_bench = typer.Typer(no_args_is_help=True)
+curriculum_route_bench = typer.Typer(no_args_is_help=True)
 disassembly_bench = typer.Typer(no_args_is_help=True)
 state_bench = typer.Typer(no_args_is_help=True)
 value_bench = typer.Typer(no_args_is_help=True)
@@ -83,6 +89,7 @@ benchmark.add_typer(branch_bench, name='branch')
 benchmark.add_typer(cross_function_bench, name='cross-function')
 benchmark.add_typer(curriculum_bench, name='curriculum')
 benchmark.add_typer(curriculum_cot_bench, name='curriculum-cot')
+benchmark.add_typer(curriculum_route_bench, name='curriculum-route')
 benchmark.add_typer(disassembly_bench, name='disassembly')
 benchmark.add_typer(state_bench, name='state')
 benchmark.add_typer(value_bench, name='value')
@@ -319,6 +326,20 @@ def validate_curriculum_cot(archive: Path, benchmark: Annotated[Path, typer.Opti
     emit(validate_cot_archive(benchmark, archive))
 
 
+@datasets.command('build-curriculum-route')
+@guard
+def build_curriculum_route(output: Path, benchmark: Annotated[Path, typer.Option()]):
+    """Generate and natively check the V9 verifier-routed ZIP against a frozen benchmark."""
+    emit(build_route_archive(benchmark, output))
+
+
+@train.command('validate-curriculum-route')
+@guard
+def validate_curriculum_route(archive: Path, benchmark: Annotated[Path, typer.Option()]):
+    """Resolve V9 routes (audit work stripped) to V6 labels and compare the uploaded archive."""
+    emit(validate_route_archive(benchmark, archive))
+
+
 @datasets.command('build-hybrid')
 @guard
 def build_hybrid_data(output: Path, benchmark: Annotated[Path, typer.Option()]):
@@ -475,6 +496,29 @@ def run_v8(prompts: Path, output: Path):
 def score_v8(benchmark: Path, predictions: Path):
     """Score V8 answers (work stripped) plus the self-consistency of each work trace."""
     emit(score_cot(benchmark, predictions))
+
+
+@curriculum_route_bench.command('freeze')
+@guard
+def freeze_v9(output: Path):
+    """Freeze the V9 benchmark: routed call labels, V8 work labels for audit."""
+    emit(freeze_route(output))
+
+
+@curriculum_route_bench.command('run')
+@guard
+def run_v9(prompts: Path, output: Path):
+    """Submit the frozen V9 questions to a trusted loopback chat server without a key."""
+    if output.exists():
+        raise FileExistsError(output)
+    _write_benchmark_json(output, asyncio.run(run_route(prompts, model_config())))
+
+
+@curriculum_route_bench.command('score')
+@guard
+def score_v9(benchmark: Path, predictions: Path):
+    """Resolve each route through the verifier and score routing, abstention and audit."""
+    emit(score_route(benchmark, predictions))
 
 
 @behaviour_bench.command('capture')
