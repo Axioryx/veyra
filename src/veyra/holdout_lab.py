@@ -22,7 +22,7 @@ from tempfile import TemporaryDirectory
 
 from .behaviour_lab import _native_tools, _toolchain
 from .bridge_contract import Answer
-from .bridge_lab import _FINAL, _SOURCE, _STAGES, _case, _compile, _Fixture
+from .bridge_lab import _SOURCE, _STAGES, _case, _compile, _Fixture, _SlotSpec
 from .bridge_suite import (
     _GROUP_NEAR,
     SPLITS,
@@ -37,8 +37,37 @@ from .bridge_suite import (
 from .bridge_verify import score_case
 
 PROTOCOL = 'phase4-holdout-slice'
-_WIRE = ('first', 'middle', 'final', 'result')
-_VIEWS = (('intact', None), ('missing-final', _FINAL), ('inversion', _FINAL))
+_STAGE_WIRE = ('first', 'middle', 'final', 'result')
+_BRANCH_WIRE = ('low', 'high', 'result')
+
+# Declarative slot specs replace per-family fact-builder code: a new family ships
+# an oracle, a C fixture and one of these tuples. The stage spec reproduces the
+# cumulative pipeline shape exactly (so the frozen challenge is unchanged); the
+# branch spec is a different dependency topology the pipeline cannot express.
+_STAGE_SPEC = (
+    _SlotSpec('first', 'helper_return', 'Signed return of stage_first.', ('stage_first',)),
+    _SlotSpec('middle', 'helper_return', 'Signed return of stage_middle.',
+              ('stage_first', 'stage_middle')),
+    _SlotSpec('final', 'helper_return', 'Signed return of stage_final.',
+              ('stage_first', 'stage_middle', 'stage_final'), 'inferred'),
+    _SlotSpec('result', 'outcome', 'Signed EAX at entry return.',
+              ('stage_first', 'stage_middle', 'stage_final'), 'recorded'),
+)
+_BRANCH_SPEC = (
+    _SlotSpec('low', 'helper_return', 'Signed return of limb_low.', ('limb_low',)),
+    _SlotSpec('high', 'helper_return', 'Signed return of limb_high.', ('limb_high',)),
+    _SlotSpec('result', 'outcome', 'Signed EAX at entry return.', ('limb_low', 'limb_high')),
+)
+
+# Per-family views: name plus the helper symbol whose body is withheld (None = intact).
+_VIEWS = {
+    'holdout-slice-fold': (('intact', None), ('missing-final', 'stage_final'),
+                           ('inversion', 'stage_final')),
+    'holdout-slice-sieve': (('intact', None), ('missing-final', 'stage_final'),
+                            ('inversion', 'stage_final')),
+    'holdout-slice-branch': (('intact', None), ('missing-low', 'limb_low'),
+                             ('missing-high', 'limb_high')),
+}
 
 
 # ---- C-semantics oracle helpers -------------------------------------------
@@ -81,24 +110,41 @@ def _sieve(x: int) -> tuple[int, ...]:
     return first, middle, final, result
 
 
+def _branch(x: int) -> tuple[int, ...]:
+    low = (x & 0xFF) - 64
+    high = ((_u32(x) >> 8) & 0x7F) - 40
+    result = _i32(high - low * 2) if (x & 1) else _i32(low * 3 + high)
+    return low, high, result
+
+
 _STAGE_LAYOUT = ('The output holds the returns of stage_first, stage_middle and stage_final, '
                  'in that order. The entry applies its own signed postprocessing.')
+_BRANCH_LAYOUT = ('The output holds the returns of limb_low and limb_high, which the entry '
+                  'computes independently. The entry applies its own signed postprocessing.')
 HOLDOUT_FIXTURES = (
     _Fixture('holdout-slice-fold', 'holdout', 'O1', _STAGES,
-             (-50, -1, 0, 7, 40), (-3, 13, 99), _WIRE, _STAGE_LAYOUT, _fold),
+             (-50, -1, 0, 7, 40), (-3, 13, 99), _STAGE_WIRE, _STAGE_LAYOUT, _fold,
+             facts=_STAGE_SPEC),
     _Fixture('holdout-slice-sieve', 'holdout', 'O2', _STAGES,
-             (-256, -1, 0, 9, 300), (-7, 2, 64), _WIRE, _STAGE_LAYOUT, _sieve),
+             (-256, -1, 0, 9, 300), (-7, 2, 64), _STAGE_WIRE, _STAGE_LAYOUT, _sieve,
+             facts=_STAGE_SPEC),
+    _Fixture('holdout-slice-branch', 'holdout', 'O2', ('limb_low', 'limb_high'),
+             (-256, -1, 0, 5, 200), (-30, 17, 64), _BRANCH_WIRE, _BRANCH_LAYOUT, _branch,
+             facts=_BRANCH_SPEC),
 )
 
 
 def _overclaim(answer: Answer) -> Answer:
-    """Turn the abstention on the withheld 'final' slot into a concrete guess."""
+    """Turn the first abstention in the first path into a concrete guess."""
     first = answer.paths[0]
-    claims = []
+    claims, flipped = [], False
     for claim in first.claims:
-        if claim.slot == 'final' and claim.mode == 'unknown':
+        if not flipped and claim.mode == 'unknown':
             claim = claim.model_copy(update={'value': 12345, 'mode': 'inferred', 'gap': None})
+            flipped = True
         claims.append(claim)
+    if not flipped:
+        raise ValueError('No abstaining slot to overclaim.')
     patched = first.model_copy(update={'claims': claims})
     return answer.model_copy(update={'paths': [patched, *answer.paths[1:]]})
 
@@ -142,19 +188,26 @@ def freeze_holdout(output: Path) -> dict:
                 gcc, objdump, build / fixture.family, fixture, toolchain, driver)
             built.append((fixture, listing, observations, manifest))
         for fixture, listing, observations, manifest in built:
+            family_views = _VIEWS[fixture.family]
             views = [_case(fixture, listing, observations, toolchain, fixture.inputs, view, withheld)
-                     for view, withheld in _VIEWS]
+                     for view, withheld in family_views]
             for case in views:
                 if not score_case(case, case.reference)['exact']:
                     raise ValueError(f'{case.task.id}: reference fails scoring.')
-            missing = next(case for case in views if case.view == 'missing-final')
-            if score_case(missing, _overclaim(missing.reference))['exact']:
-                raise ValueError(f'{fixture.family}: an overclaim on a withheld slot was accepted.')
+            abstaining = [case for case in views if case.view != 'intact'
+                          and any(claim.mode == 'unknown'
+                                  for path in case.reference.paths for claim in path.claims)]
+            if not abstaining:
+                raise ValueError(f'{fixture.family}: no view produced an abstention.')
+            for case in abstaining:
+                if score_case(case, _overclaim(case.reference))['exact']:
+                    raise ValueError(f'{fixture.family}/{case.view}: an overclaim on a '
+                                     'withheld slot was accepted.')
             cases.extend(views)
             family_stats.append({
                 'family': fixture.family, 'optimization': fixture.optimization,
                 'binary_sha256': manifest['binary_sha256'],
-                'inputs': list(fixture.inputs), 'views': [v for v, _ in _VIEWS],
+                'inputs': list(fixture.inputs), 'views': [v for v, _ in family_views],
                 'slots': [slot.id for slot in views[0].task.slots],
             })
         contamination = _source_contamination()
@@ -182,7 +235,8 @@ def freeze_holdout(output: Path) -> dict:
                  for p in sorted(suite.rglob('*')) if p.is_file()}
         manifest = {
             'format': 1, 'protocol': PROTOCOL, 'toolchain': toolchain,
-            'families': family_stats, 'views': [v for v, _ in _VIEWS],
+            'families': family_stats,
+            'views': sorted({v for views in _VIEWS.values() for v, _ in views}),
             'task_count': len(cases), 'source_contamination': contamination,
             'near_duplicate_jaccard_threshold': _GROUP_NEAR, 'leakage': leakage,
             'files': files, 'challenge': _sha(encoded(files)),

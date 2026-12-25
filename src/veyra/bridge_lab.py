@@ -37,6 +37,26 @@ _FLAGS = (
 
 
 @dataclass(frozen=True, slots=True)
+class _SlotSpec:
+    """Declarative description of one output slot, aligned with a fixture's wire.
+
+    It replaces the per-family fact-builder branches for cross-function fixtures:
+    the slot's value comes from the observed row by wire position, ``supports``
+    names the helper symbols it depends on (the entry is prepended automatically),
+    and ``inversion`` marks its role under the inversion view ('recorded' for a
+    value read straight off the recorded-result card, 'inferred' for one recovered
+    through the caller). New holdout families declare these instead of needing new
+    builder code.
+    """
+
+    slot: str
+    kind: Kind
+    description: str
+    supports: tuple[str, ...] = ()
+    inversion: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class _Fixture:
     family: str
     split: Literal['train', 'validation', 'holdout']
@@ -48,6 +68,7 @@ class _Fixture:
     layout: str
     oracle: Callable[[int], tuple[int, ...]]
     buffer_size: int = 0
+    facts: tuple[_SlotSpec, ...] | None = None
 
     @property
     def track(self) -> Literal['compiled', 'cross-function']:
@@ -230,10 +251,20 @@ class _Fact:
     description: str
     value: Value
     supports: tuple[str, ...]
+    inversion: str | None = None
 
 
-def _fact(slot: str, kind: Kind, description: str, value: Value, *supports: str) -> _Fact:
-    return _Fact(slot, kind, description, value, (_ENTRY, *supports))
+def _fact(slot: str, kind: Kind, description: str, value: Value, *supports: str,
+          inversion: str | None = None) -> _Fact:
+    return _Fact(slot, kind, description, value, (_ENTRY, *supports), inversion)
+
+
+def _spec_facts(fixture: _Fixture, row: tuple[int, ...]) -> list[_Fact]:
+    """Build facts from a fixture's declarative slot specs (cross-function only)."""
+    index = {name: i for i, name in enumerate(fixture.wire)}
+    return [_fact(spec.slot, spec.kind, spec.description, row[index[spec.slot]],
+                  *spec.supports, inversion=spec.inversion)
+            for spec in fixture.facts]
 
 
 def _compiled_facts(fixture: _Fixture, row: tuple[int, ...]) -> list[_Fact]:
@@ -258,10 +289,14 @@ def _compiled_facts(fixture: _Fixture, row: tuple[int, ...]) -> list[_Fact]:
 
 def _stage_facts(fixture: _Fixture, row: tuple[int, ...]) -> list[_Fact]:
     nested = ('run_middle',) if fixture.family == 'signed-pipeline' else ()
-    return [
-        _fact(slot, 'helper_return', f'Signed return of {symbol}.', row[i], *nested, *_STAGES[:i+1])
+    stages = [
+        _fact(slot, 'helper_return', f'Signed return of {symbol}.', row[i], *nested, *_STAGES[:i+1],
+              inversion='inferred' if slot == 'final' else None)
         for i, (slot, symbol) in enumerate(zip(_STAGE_WIRE[:-1], _STAGES, strict=True))
-    ] + [_fact('result', 'outcome', 'Signed EAX at entry return.', row[-1], *fixture.helpers)]
+    ]
+    result = _fact('result', 'outcome', 'Signed EAX at entry return.', row[-1], *fixture.helpers,
+                   inversion='recorded')
+    return [*stages, result]
 
 
 def _ledger_facts(row: tuple[int, ...]) -> list[_Fact]:
@@ -370,6 +405,8 @@ def _case(fixture: _Fixture, listing: str, observations: dict[int, tuple[int, ..
                 _fact('correct_value', 'trace_audit', 'Actual value at that cell.',
                       mismatch[1], *fixture.helpers),
             ]
+        elif fixture.facts:
+            facts = _spec_facts(fixture, row)
         elif fixture.buffer_size:
             facts = _compiled_facts(fixture, row)
         elif fixture.family == 'stub-ledger':
@@ -381,8 +418,8 @@ def _case(fixture: _Fixture, listing: str, observations: dict[int, tuple[int, ..
                      for fact in facts]
         claims = []
         for fact in facts:
-            if view == 'inversion' and fact.id in ('final', 'result'):
-                observed = fact.id == 'result'
+            if view == 'inversion' and fact.inversion:
+                observed = fact.inversion == 'recorded'
                 citations = ['recorded-result'] if observed else [*support[_ENTRY], 'recorded-result']
                 claims.append(Claim(slot=fact.id, value=fact.value,
                                     mode='known' if observed else 'inferred', citations=citations))
