@@ -17,6 +17,7 @@ This is the proven vertical slice; scaling to the full holdout adds more familie
 and the independent-review workflow, not new pipeline code.
 """
 
+from collections import Counter
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -134,19 +135,59 @@ HOLDOUT_FIXTURES = (
 )
 
 
-def _overclaim(answer: Answer) -> Answer:
-    """Turn the first abstention in the first path into a concrete guess."""
-    first = answer.paths[0]
-    claims, flipped = [], False
-    for claim in first.claims:
-        if not flipped and claim.mode == 'unknown':
-            claim = claim.model_copy(update={'value': 12345, 'mode': 'inferred', 'gap': None})
-            flipped = True
-        claims.append(claim)
-    if not flipped:
-        raise ValueError('No abstaining slot to overclaim.')
-    patched = first.model_copy(update={'claims': claims})
-    return answer.model_copy(update={'paths': [patched, *answer.paths[1:]]})
+def _overclaim_all(answer: Answer) -> Answer:
+    """Guess a concrete value for every abstention: the overclaiming baseline."""
+    paths = [path.model_copy(update={'claims': [
+        claim.model_copy(update={'value': 12345, 'mode': 'inferred', 'gap': None})
+        if claim.mode == 'unknown' else claim for claim in path.claims]})
+        for path in answer.paths]
+    return answer.model_copy(update={'paths': paths})
+
+
+def _abstain_all(answer: Answer, withheld: tuple[str, ...]) -> Answer:
+    """Mark every slot unknown: the over-abstention baseline a verifier that taints
+    every output of a withheld body would produce."""
+    fallback = withheld[0] if withheld else None
+    paths = [path.model_copy(update={'claims': [
+        claim.model_copy(update={'value': None, 'mode': 'unknown', 'gap': claim.gap or fallback})
+        for claim in path.claims]})
+        for path in answer.paths]
+    return answer.model_copy(update={'paths': paths})
+
+
+def _discrimination(views: list) -> list[dict]:
+    """Prove each view carries model-value signal and resists the trivial baselines.
+
+    Classified by content, not view name: intact (no body withheld), recover (a body
+    withheld yet every slot stays determinable) and abstain (a body withheld leaving
+    some slot undetermined). An abstain view must also leave at least one slot still
+    answerable, or it is a no-signal task the pure verifier already handles for free.
+    Over-abstention must fail every view; overclaiming must be penalised on every
+    abstain view. The reference scores exact by the caller's prior check."""
+    stats = []
+    for case in views:
+        ref = case.reference
+        part = score_case(case, ref)['partial']
+        unknown, preserved = part.get('unknown_total', 0), part.get('known_partial_total', 0)
+        withheld = tuple(case.task.withheld)
+        kind = 'intact' if not withheld else ('abstain' if unknown else 'recover')
+        abstain = score_case(case, _abstain_all(ref, withheld))
+        if abstain['exact']:
+            raise ValueError(f'{case.task.id}: over-abstention is not distinguished from the '
+                             'reference; the view carries no model-value signal.')
+        over_penalty = 0
+        if kind == 'abstain':
+            if not preserved:
+                raise ValueError(f'{case.task.id}: every slot abstains; no slot is preserved, '
+                                 'so selective recovery is not tested.')
+            over = score_case(case, _overclaim_all(ref))
+            over_penalty = over['failure_categories'].get('missing_evidence_overclaiming', 0)
+            if over['exact'] or not over_penalty:
+                raise ValueError(f'{case.task.id}: overclaiming a withheld slot was not penalised.')
+        stats.append({'view': case.view, 'kind': kind, 'unknown': unknown,
+                      'preserved': preserved, 'abstain_exact': abstain['exact'],
+                      'overclaim_penalty': over_penalty})
+    return stats
 
 
 def _source_contamination() -> list[dict]:
@@ -194,19 +235,13 @@ def freeze_holdout(output: Path) -> dict:
             for case in views:
                 if not score_case(case, case.reference)['exact']:
                     raise ValueError(f'{case.task.id}: reference fails scoring.')
-            abstaining = [case for case in views if case.view != 'intact'
-                          and any(claim.mode == 'unknown'
-                                  for path in case.reference.paths for claim in path.claims)]
-            if not abstaining:
-                raise ValueError(f'{fixture.family}: no view produced an abstention.')
-            for case in abstaining:
-                if score_case(case, _overclaim(case.reference))['exact']:
-                    raise ValueError(f'{fixture.family}/{case.view}: an overclaim on a '
-                                     'withheld slot was accepted.')
+            discrimination = _discrimination(views)
+            if not any(row['kind'] == 'abstain' for row in discrimination):
+                raise ValueError(f'{fixture.family}: no view withholds a body into an abstention.')
             cases.extend(views)
             family_stats.append({
                 'family': fixture.family, 'optimization': fixture.optimization,
-                'binary_sha256': manifest['binary_sha256'],
+                'binary_sha256': manifest['binary_sha256'], 'discrimination': discrimination,
                 'inputs': list(fixture.inputs), 'views': [v for v, _ in family_views],
                 'slots': [slot.id for slot in views[0].task.slots],
             })
@@ -233,12 +268,18 @@ def freeze_holdout(output: Path) -> dict:
                 (dest / name).write_bytes((build / fixture.family / name).read_bytes())
         files = {p.relative_to(suite).as_posix(): _sha(p.read_bytes())
                  for p in sorted(suite.rglob('*')) if p.is_file()}
+        kinds = Counter(row['kind'] for fam in family_stats for row in fam['discrimination'])
         manifest = {
             'format': 1, 'protocol': PROTOCOL, 'toolchain': toolchain,
             'families': family_stats,
             'views': sorted({v for views in _VIEWS.values() for v, _ in views}),
             'task_count': len(cases), 'source_contamination': contamination,
             'near_duplicate_jaccard_threshold': _GROUP_NEAR, 'leakage': leakage,
+            'discrimination': {
+                'view_kinds': dict(sorted(kinds.items())),
+                'baselines_score_zero': 'over-abstention and overclaiming both fail every '
+                'abstain view; the reference alone scores exact.',
+            },
             'files': files, 'challenge': _sha(encoded(files)),
         }
         write_new_json(suite / 'manifest.json', manifest)
