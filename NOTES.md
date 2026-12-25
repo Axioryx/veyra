@@ -345,10 +345,26 @@ correct trace). Pattern matches v7 (also failed its gate). Nothing released; ada
       the withheld `stage_final` body is rejected; missing-final abstains 10/10; inversion
       recovers `final`/`result` from a recorded-result card (the verifier-abstains headline).
       Source contamination vs every shipped fixture max 0.45 Jaccard (threshold 0.92).
-      Scaling friction: `bridge_lab._case` fact-builders branch per family
-      (`_compiled_facts`/`_stage_facts`/`_ledger_facts`), so new families must conform to the
-      stage-pipeline template or get new fact-builder code — the real work to reach 200.
+- [x] Scaling prerequisites done (2026-12-26), three commits on main:
+      (1) `1c25094` generalized `bridge_lab._case` fact-builders — declarative `_SlotSpec` +
+      optional `_Fixture.facts`; inversion role moved onto data-driven `_Fact.inversion`. New
+      families now ship an oracle + C fixture + one spec tuple, no bespoke builder code. Proven
+      equivalent: fold/sieve task+key bytes identical to the `415cf1c6` freeze; shipped bridge
+      freeze challenge `5b1bfa4d` unchanged. Added off-template `holdout-slice-branch` (two
+      independent limb helpers → per-slot abstention the cumulative chain cannot express).
+      (2) `b1805ae` baked the discrimination invariant into the freeze: scored with the real
+      verifier, over-abstention is 0/9 exact and overclaiming 0/5 on withheld views while the
+      reference is 9/9. `_discrimination` classifies each view (intact/recover/abstain) and
+      refuses any abstain view without both an abstained and a preserved slot, or where
+      overclaiming is not penalised. Per-view stats in the manifest.
+      (3) `718ddda` added `_intra_holdout` — family-vs-family source + task-shape near-dup guard
+      (check_split_leakage only compares across splits; the holdout is one split). Observed max
+      0.40 source / 0.38 shape, threshold 0.92. Negative tests confirm both new guards fire.
+      Suite now 9 cases / 3 families, challenge `830e506a` (metadata-only fields do not move it).
+      NOT yet pushed.
 - [ ] Build Veyra-Bench 200-task set + a frozen, independently reviewed blind holdout.
+      Next: scale the verifier-abstains core to ~60–100 tasks using the spec path (varied
+      topologies, not one template); the guards above make each added family self-verifying.
 - [ ] Curate Veyra-Corpus 500–2,000 with provenance/rights + family-leakage checks.
 
 ### Phase 5 — move forward (needs explicit go-ahead)
