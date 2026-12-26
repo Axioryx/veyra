@@ -361,10 +361,19 @@ correct trace). Pattern matches v7 (also failed its gate). Nothing released; ada
       (check_split_leakage only compares across splits; the holdout is one split). Observed max
       0.40 source / 0.38 shape, threshold 0.92. Negative tests confirm both new guards fire.
       Suite now 9 cases / 3 families, challenge `830e506a` (metadata-only fields do not move it).
-      NOT yet pushed.
+- [~] Scale-up started (2026-12-27, `1ba838b`, local main, NOT pushed). Two new topologies the
+      existing shapes cannot express, both via the spec path (oracle + C fixture + spec tuple,
+      no builder code): `holdout-slice-diamond` (reconvergent — one root feeds two arms that
+      reconverge into the return; withhold one arm → that arm + return abstain, root + other arm
+      answerable) and `holdout-slice-sector` (subset-dependent — three independent sectors but
+      the return uses sec_a/sec_b only; `missing-sector-c` preserves 15/20 slots incl. the
+      return, the sharpest anti-over-abstention case). Holdout now 15 tasks / 5 families, view
+      kinds abstain 8 / intact 5 / recover 2, challenge `35189f32`. Verified: oracles match
+      native (freeze cross-check), 15/15 references exact, over-abstention fails every view and
+      overclaiming every abstain view, contamination-vs-shipped max 0.45, intra-holdout max 0.40.
+      Remaining to ~60–100: more distinct programs per topology (fold/sieve precedent) + a few
+      more DAG shapes; then OSS breadth (separate push, needs license/provenance vetting).
 - [ ] Build Veyra-Bench 200-task set + a frozen, independently reviewed blind holdout.
-      Next: scale the verifier-abstains core to ~60–100 tasks using the spec path (varied
-      topologies, not one template); the guards above make each added family self-verifying.
 - [ ] Curate Veyra-Corpus 500–2,000 with provenance/rights + family-leakage checks.
 
 ### Phase 5 — move forward (needs explicit go-ahead)
