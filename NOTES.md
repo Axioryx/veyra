@@ -373,6 +373,22 @@ correct trace). Pattern matches v7 (also failed its gate). Nothing released; ada
       overclaiming every abstain view, contamination-vs-shipped max 0.45, intra-holdout max 0.40.
       Remaining to ~60–100: more distinct programs per topology (fold/sieve precedent) + a few
       more DAG shapes; then OSS breadth (separate push, needs license/provenance vetting).
+- [~] Scale-up second increment (2026-12-27, local main, NOT pushed). Four more families, all via
+      the spec path, each a distinct dependency fingerprint (not reskins): `holdout-slice-cascade`
+      (depth-4 linear chain, deeper than the 3-stage fold/sieve; `missing-cap` taints only the
+      deepest stage + return, and an `inversion` view recovers both from a recorded-result card —
+      the 3rd recover view); `holdout-slice-merge` (fan-in through a dedicated `combine` helper
+      that takes both producer returns — withhold combine → merged+result abstain, both producers
+      answerable; an intermediate-combiner topology the others lack); `holdout-slice-triad` (three
+      independent limbs the return uses in full — withhold any limb → that limb+return abstain,
+      other two answerable); `holdout-slice-panel` (four independent panels, return uses p0/p3
+      only — `missing-p1` abstains 1/5 slots and preserves 4/5 incl. the return, the sharpest
+      anti-over-abstention case yet). Holdout now **27 tasks / 9 families**, view kinds abstain 15
+      / intact 9 / recover 3, challenge `c7d0a311`. Verified: ruff clean, oracles match native
+      (freeze cross-check), 27/27 references exact, over-abstention fails every view and
+      overclaiming every abstain view, contamination-vs-shipped max 0.28, intra-holdout max
+      0.41 source / 0.38 shape (threshold 0.92). bridge_lab.py untouched → shipped bridge freeze
+      unchanged. Remaining to ~60–100: same levers; then OSS breadth (separate push).
 - [ ] Build Veyra-Bench 200-task set + a frozen, independently reviewed blind holdout.
 - [ ] Curate Veyra-Corpus 500–2,000 with provenance/rights + family-leakage checks.
 

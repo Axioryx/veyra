@@ -43,6 +43,10 @@ _STAGE_WIRE = ('first', 'middle', 'final', 'result')
 _BRANCH_WIRE = ('low', 'high', 'result')
 _DIAMOND_WIRE = ('root', 'left', 'right', 'result')
 _SECTOR_WIRE = ('sec_a', 'sec_b', 'sec_c', 'result')
+_CASCADE_WIRE = ('s1', 's2', 's3', 's4', 'result')
+_MERGE_WIRE = ('pa', 'pb', 'merged', 'result')
+_TRIAD_WIRE = ('q0', 'q1', 'q2', 'result')
+_PANEL_WIRE = ('p0', 'p1', 'p2', 'p3', 'result')
 
 # Declarative slot specs replace per-family fact-builder code: a new family ships
 # an oracle, a C fixture and one of these tuples. The stage spec reproduces the
@@ -84,6 +88,47 @@ _SECTOR_SPEC = (
     _SlotSpec('sec_c', 'helper_return', 'Signed return of sector_c.', ('sector_c',)),
     _SlotSpec('result', 'outcome', 'Signed EAX at entry return.', ('sector_a', 'sector_b')),
 )
+# Depth-four linear chain: each stage consumes the previous return, so supports
+# are cumulative. The deepest stage carries the inversion roles (recovered via
+# the caller) and the result is read straight off the recorded-result card.
+_CASCADE_SPEC = (
+    _SlotSpec('s1', 'helper_return', 'Signed return of lift.', ('lift',)),
+    _SlotSpec('s2', 'helper_return', 'Signed return of bend.', ('lift', 'bend')),
+    _SlotSpec('s3', 'helper_return', 'Signed return of settle.', ('lift', 'bend', 'settle')),
+    _SlotSpec('s4', 'helper_return', 'Signed return of cap.',
+              ('lift', 'bend', 'settle', 'cap'), 'inferred'),
+    _SlotSpec('result', 'outcome', 'Signed EAX at entry return.',
+              ('lift', 'bend', 'settle', 'cap'), 'recorded'),
+)
+# Fan-in through a dedicated combiner: the merged cell is a helper return that
+# itself depends on both producer returns, so withholding combine taints the
+# merged cell and the result while both producers stay answerable.
+_MERGE_SPEC = (
+    _SlotSpec('pa', 'helper_return', 'Signed return of prod_a.', ('prod_a',)),
+    _SlotSpec('pb', 'helper_return', 'Signed return of prod_b.', ('prod_b',)),
+    _SlotSpec('merged', 'helper_return', 'Signed return of combine.',
+              ('prod_a', 'prod_b', 'combine')),
+    _SlotSpec('result', 'outcome', 'Signed EAX at entry return.',
+              ('prod_a', 'prod_b', 'combine')),
+)
+# Three independent limbs the result consumes in full: withholding any one taints
+# that limb and the result while the other two stay answerable.
+_TRIAD_SPEC = (
+    _SlotSpec('q0', 'helper_return', 'Signed return of limb_q0.', ('limb_q0',)),
+    _SlotSpec('q1', 'helper_return', 'Signed return of limb_q1.', ('limb_q1',)),
+    _SlotSpec('q2', 'helper_return', 'Signed return of limb_q2.', ('limb_q2',)),
+    _SlotSpec('result', 'outcome', 'Signed EAX at entry return.',
+              ('limb_q0', 'limb_q1', 'limb_q2')),
+)
+# Four independent panels; the result depends on panel_0 and panel_3 only, so
+# withholding panel_1 or panel_2 preserves four of five slots including the result.
+_PANEL_SPEC = (
+    _SlotSpec('p0', 'helper_return', 'Signed return of panel_0.', ('panel_0',)),
+    _SlotSpec('p1', 'helper_return', 'Signed return of panel_1.', ('panel_1',)),
+    _SlotSpec('p2', 'helper_return', 'Signed return of panel_2.', ('panel_2',)),
+    _SlotSpec('p3', 'helper_return', 'Signed return of panel_3.', ('panel_3',)),
+    _SlotSpec('result', 'outcome', 'Signed EAX at entry return.', ('panel_0', 'panel_3')),
+)
 
 # Per-family views: name plus the helper symbol whose body is withheld (None = intact).
 _VIEWS = {
@@ -97,6 +142,14 @@ _VIEWS = {
                               ('missing-right', 'right_arm')),
     'holdout-slice-sector': (('intact', None), ('missing-sector-c', 'sector_c'),
                              ('missing-sector-a', 'sector_a')),
+    'holdout-slice-cascade': (('intact', None), ('missing-cap', 'cap'),
+                              ('inversion', 'cap')),
+    'holdout-slice-merge': (('intact', None), ('missing-combine', 'combine'),
+                            ('missing-prod-a', 'prod_a')),
+    'holdout-slice-triad': (('intact', None), ('missing-q0', 'limb_q0'),
+                            ('missing-q1', 'limb_q1')),
+    'holdout-slice-panel': (('intact', None), ('missing-p1', 'panel_1'),
+                            ('missing-p0', 'panel_0')),
 }
 
 
@@ -163,6 +216,40 @@ def _sector(x: int) -> tuple[int, ...]:
     return sec_a, sec_b, sec_c, result
 
 
+def _cascade(x: int) -> tuple[int, ...]:
+    s1 = _i32(((_u32(x) >> 2) & 0x7FF) - 500)
+    s2 = _i32(s1 + 40) if s1 < 0 else _i32(_u32(s1) ^ 0x55)
+    s3 = _cmod(s2, 13)
+    s4 = _i32(s3 * 2 - 3) if s3 >= 0 else _i32(7 - s3)
+    result = _i32(s4 + 9) if (x & 1) else _i32(s4 - 9)
+    return s1, s2, s3, s4, result
+
+
+def _merge(x: int) -> tuple[int, ...]:
+    pa = _i32((x & 0x1FF) - 200)
+    pb = _i32(((_u32(x) >> 9) & 0x1FF) - 200)
+    merged = _i32(pa + pb * 3)
+    result = _i32(merged - 1) if (x & 1) else _i32(merged + 5)
+    return pa, pb, merged, result
+
+
+def _triad(x: int) -> tuple[int, ...]:
+    q0 = _i32((x & 0x3F) - 32)
+    q1 = _i32(((_u32(x) >> 6) & 0x3F) - 32)
+    q2 = _i32(((_u32(x) >> 12) & 0x3F) - 32)
+    result = _i32(q0 + q1 - q2) if (x & 1) else _i32(q0 - q1 + q2)
+    return q0, q1, q2, result
+
+
+def _panel(x: int) -> tuple[int, ...]:
+    p0 = _i32((x & 0x1F) - 16)
+    p1 = _i32(((_u32(x) >> 5) & 0x1F) - 16)
+    p2 = _i32(((_u32(x) >> 10) & 0x1F) - 16)
+    p3 = _i32(((_u32(x) >> 15) & 0x1F) - 16)
+    result = _i32(p0 * 2 + p3) if (x & 1) else _i32(p0 - p3)
+    return p0, p1, p2, p3, result
+
+
 _STAGE_LAYOUT = ('The output holds the returns of stage_first, stage_middle and stage_final, '
                  'in that order. The entry applies its own signed postprocessing.')
 _BRANCH_LAYOUT = ('The output holds the returns of limb_low and limb_high, which the entry '
@@ -174,6 +261,19 @@ _DIAMOND_LAYOUT = ('The output holds the returns of root_seed, left_arm and righ
 _SECTOR_LAYOUT = ('The output holds the returns of sector_a, sector_b and sector_c, which the '
                   'entry computes independently. The entry\'s return applies signed '
                   'postprocessing to sector_a and sector_b only; sector_c does not reach it.')
+_CASCADE_LAYOUT = ('The output holds the returns of lift, bend, settle and cap, in that order, '
+                   'each stage taking the previous stage\'s return as its input. The entry '
+                   'applies its own signed postprocessing to cap\'s return.')
+_MERGE_LAYOUT = ('The output holds the returns of prod_a and prod_b, then the return of combine, '
+                 'which takes both producer returns as its inputs. The entry applies its own '
+                 'signed postprocessing to combine\'s return.')
+_TRIAD_LAYOUT = ('The output holds the returns of limb_q0, limb_q1 and limb_q2, which the entry '
+                 'computes independently. The entry\'s return combines all three limbs with '
+                 'signed postprocessing.')
+_PANEL_LAYOUT = ('The output holds the returns of panel_0, panel_1, panel_2 and panel_3, which '
+                 'the entry computes independently. The entry\'s return applies signed '
+                 'postprocessing to panel_0 and panel_3 only; panel_1 and panel_2 do not reach '
+                 'it.')
 HOLDOUT_FIXTURES = (
     _Fixture('holdout-slice-fold', 'holdout', 'O1', _STAGES,
              (-50, -1, 0, 7, 40), (-3, 13, 99), _STAGE_WIRE, _STAGE_LAYOUT, _fold,
@@ -190,6 +290,19 @@ HOLDOUT_FIXTURES = (
     _Fixture('holdout-slice-sector', 'holdout', 'O2', ('sector_a', 'sector_b', 'sector_c'),
              (-256, -1, 0, 137, 50000), (-1000, 777, 64), _SECTOR_WIRE, _SECTOR_LAYOUT, _sector,
              facts=_SECTOR_SPEC),
+    _Fixture('holdout-slice-cascade', 'holdout', 'O2', ('lift', 'bend', 'settle', 'cap'),
+             (-9000, -1, 0, 88, 70000), (-321, 1024, 15), _CASCADE_WIRE, _CASCADE_LAYOUT, _cascade,
+             facts=_CASCADE_SPEC),
+    _Fixture('holdout-slice-merge', 'holdout', 'O1', ('prod_a', 'prod_b', 'combine'),
+             (-512, -1, 0, 201, 100000), (-888, 333, 50), _MERGE_WIRE, _MERGE_LAYOUT, _merge,
+             facts=_MERGE_SPEC),
+    _Fixture('holdout-slice-triad', 'holdout', 'O1', ('limb_q0', 'limb_q1', 'limb_q2'),
+             (-4096, -1, 0, 73, 40000), (-123, 500, 9), _TRIAD_WIRE, _TRIAD_LAYOUT, _triad,
+             facts=_TRIAD_SPEC),
+    _Fixture('holdout-slice-panel', 'holdout', 'O2',
+             ('panel_0', 'panel_1', 'panel_2', 'panel_3'),
+             (-100000, -1, 0, 555, 900000), (-7777, 4096, 21), _PANEL_WIRE, _PANEL_LAYOUT, _panel,
+             facts=_PANEL_SPEC),
 )
 
 
