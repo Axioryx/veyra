@@ -41,6 +41,8 @@ from .bridge_verify import score_case
 PROTOCOL = 'phase4-holdout-slice'
 _STAGE_WIRE = ('first', 'middle', 'final', 'result')
 _BRANCH_WIRE = ('low', 'high', 'result')
+_DIAMOND_WIRE = ('root', 'left', 'right', 'result')
+_SECTOR_WIRE = ('sec_a', 'sec_b', 'sec_c', 'result')
 
 # Declarative slot specs replace per-family fact-builder code: a new family ships
 # an oracle, a C fixture and one of these tuples. The stage spec reproduces the
@@ -60,6 +62,28 @@ _BRANCH_SPEC = (
     _SlotSpec('high', 'helper_return', 'Signed return of limb_high.', ('limb_high',)),
     _SlotSpec('result', 'outcome', 'Signed EAX at entry return.', ('limb_low', 'limb_high')),
 )
+# Reconvergent diamond: both arms consume root_seed, so each arm depends on
+# root_seed as well as its own body, and the result depends on all three. The
+# result cannot be recovered when either arm is withheld, but the root and the
+# surviving arm stay answerable, which the independent-limb shape cannot produce.
+_DIAMOND_SPEC = (
+    _SlotSpec('root', 'helper_return', 'Signed return of root_seed.', ('root_seed',)),
+    _SlotSpec('left', 'helper_return', 'Signed return of left_arm.',
+              ('root_seed', 'left_arm')),
+    _SlotSpec('right', 'helper_return', 'Signed return of right_arm.',
+              ('root_seed', 'right_arm')),
+    _SlotSpec('result', 'outcome', 'Signed EAX at entry return.',
+              ('root_seed', 'left_arm', 'right_arm')),
+)
+# Subset-dependent result: three independent sectors, but the result depends on
+# sector_a and sector_b only. Withholding sector_c leaves the result answerable,
+# so a verifier that taints the result on any withholding is provably wrong here.
+_SECTOR_SPEC = (
+    _SlotSpec('sec_a', 'helper_return', 'Signed return of sector_a.', ('sector_a',)),
+    _SlotSpec('sec_b', 'helper_return', 'Signed return of sector_b.', ('sector_b',)),
+    _SlotSpec('sec_c', 'helper_return', 'Signed return of sector_c.', ('sector_c',)),
+    _SlotSpec('result', 'outcome', 'Signed EAX at entry return.', ('sector_a', 'sector_b')),
+)
 
 # Per-family views: name plus the helper symbol whose body is withheld (None = intact).
 _VIEWS = {
@@ -69,6 +93,10 @@ _VIEWS = {
                             ('inversion', 'stage_final')),
     'holdout-slice-branch': (('intact', None), ('missing-low', 'limb_low'),
                              ('missing-high', 'limb_high')),
+    'holdout-slice-diamond': (('intact', None), ('missing-left', 'left_arm'),
+                              ('missing-right', 'right_arm')),
+    'holdout-slice-sector': (('intact', None), ('missing-sector-c', 'sector_c'),
+                             ('missing-sector-a', 'sector_a')),
 }
 
 
@@ -119,10 +147,33 @@ def _branch(x: int) -> tuple[int, ...]:
     return low, high, result
 
 
+def _diamond(x: int) -> tuple[int, ...]:
+    root = _i32(((_u32(x) >> 3) & 0x3FF) - 300)
+    left = _i32(root * 2 + 5) if root < 0 else _i32(root - 17)
+    right = _i32(_i32(_u32(root) ^ 0x2A) - 11)
+    result = _i32(left - right) if (x & 1) else _i32(left + right * 3)
+    return root, left, right, result
+
+
+def _sector(x: int) -> tuple[int, ...]:
+    sec_a = _i32((x & 0x7F) - 50)
+    sec_b = _i32(((_u32(x) >> 7) & 0x3F) * 2 - 40)
+    sec_c = _i32(((_u32(x) >> 13) & 0x1F) ^ 0x1C)
+    result = _i32(sec_a + sec_b * 2) if (x & 1) else _i32(sec_a - sec_b)
+    return sec_a, sec_b, sec_c, result
+
+
 _STAGE_LAYOUT = ('The output holds the returns of stage_first, stage_middle and stage_final, '
                  'in that order. The entry applies its own signed postprocessing.')
 _BRANCH_LAYOUT = ('The output holds the returns of limb_low and limb_high, which the entry '
                   'computes independently. The entry applies its own signed postprocessing.')
+_DIAMOND_LAYOUT = ('The output holds the returns of root_seed, left_arm and right_arm, in that '
+                   'order. left_arm and right_arm each take root_seed\'s return as their input; '
+                   'the entry reconverges left_arm and right_arm with its own signed '
+                   'postprocessing.')
+_SECTOR_LAYOUT = ('The output holds the returns of sector_a, sector_b and sector_c, which the '
+                  'entry computes independently. The entry\'s return applies signed '
+                  'postprocessing to sector_a and sector_b only; sector_c does not reach it.')
 HOLDOUT_FIXTURES = (
     _Fixture('holdout-slice-fold', 'holdout', 'O1', _STAGES,
              (-50, -1, 0, 7, 40), (-3, 13, 99), _STAGE_WIRE, _STAGE_LAYOUT, _fold,
@@ -133,6 +184,12 @@ HOLDOUT_FIXTURES = (
     _Fixture('holdout-slice-branch', 'holdout', 'O2', ('limb_low', 'limb_high'),
              (-256, -1, 0, 5, 200), (-30, 17, 64), _BRANCH_WIRE, _BRANCH_LAYOUT, _branch,
              facts=_BRANCH_SPEC),
+    _Fixture('holdout-slice-diamond', 'holdout', 'O1', ('root_seed', 'left_arm', 'right_arm'),
+             (-5000, -1, 0, 42, 9000), (-77, 256, 3), _DIAMOND_WIRE, _DIAMOND_LAYOUT, _diamond,
+             facts=_DIAMOND_SPEC),
+    _Fixture('holdout-slice-sector', 'holdout', 'O2', ('sector_a', 'sector_b', 'sector_c'),
+             (-256, -1, 0, 137, 50000), (-1000, 777, 64), _SECTOR_WIRE, _SECTOR_LAYOUT, _sector,
+             facts=_SECTOR_SPEC),
 )
 
 
