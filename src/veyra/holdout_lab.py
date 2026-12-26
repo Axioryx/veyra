@@ -57,6 +57,11 @@ _PRONG_WIRE = ('base', 'live', 'idle', 'result')
 _JOIST_WIRE = ('intk', 'refn', 'offs', 'weld', 'result')
 _BRAID_WIRE = ('warpi', 'warpo', 'wefti', 'wefto', 'clasp', 'result')
 _SPIRE_WIRE = ('u1', 'u2', 'u3', 'u4', 'u5', 'result')
+_PRONG2_WIRE = ('anchor', 'spur', 'dorm', 'result')
+_CONFLUENCE2_WIRE = ('well', 'bp', 'bq', 'merge', 'result')
+_TRELLIS2_WIRE = ('sa', 'sb', 'sc', 'm1', 'm2', 'result')
+_TRIMERGE_WIRE = ('lx', 'ly', 'lz', 'fold', 'result')
+_JOIST2_WIRE = ('feed', 'hone', 'side', 'rivet', 'result')
 
 # Declarative slot specs replace per-family fact-builder code: a new family ships
 # an oracle, a C fixture and one of these tuples. The stage spec reproduces the
@@ -256,6 +261,59 @@ _SPIRE_SPEC = (
     _SlotSpec('result', 'outcome', 'Signed EAX at entry return.',
               ('rise', 'veer', 'thin', 'press', 'crown'), 'recorded'),
 )
+# Second program of the shared-root partial-consumption shape (cf. prong): the
+# return uses anchor and spur only; the dormant arm never reaches it.
+_PRONG2_SPEC = (
+    _SlotSpec('anchor', 'helper_return', 'Signed return of anchor.', ('anchor',)),
+    _SlotSpec('spur', 'helper_return', 'Signed return of spur.', ('anchor', 'spur')),
+    _SlotSpec('dorm', 'helper_return', 'Signed return of dormant.', ('anchor', 'dormant')),
+    _SlotSpec('result', 'outcome', 'Signed EAX at entry return.', ('anchor', 'spur')),
+)
+# Second program of the helper-reconvergence shape (cf. confluence): two branches
+# off a wellspring reconverge in merge_pt.
+_CONFLUENCE2_SPEC = (
+    _SlotSpec('well', 'helper_return', 'Signed return of wellspring.', ('wellspring',)),
+    _SlotSpec('bp', 'helper_return', 'Signed return of branch_p.', ('wellspring', 'branch_p')),
+    _SlotSpec('bq', 'helper_return', 'Signed return of branch_q.', ('wellspring', 'branch_q')),
+    _SlotSpec('merge', 'helper_return', 'Signed return of merge_pt.',
+              ('wellspring', 'branch_p', 'branch_q', 'merge_pt')),
+    _SlotSpec('result', 'outcome', 'Signed EAX at entry return.',
+              ('wellspring', 'branch_p', 'branch_q', 'merge_pt')),
+)
+# Second program of the two-level combiner-tree shape (cf. trellis): mesh_1(a,b)
+# then mesh_2(mesh_1,c).
+_TRELLIS2_SPEC = (
+    _SlotSpec('sa', 'helper_return', 'Signed return of src_a.', ('src_a',)),
+    _SlotSpec('sb', 'helper_return', 'Signed return of src_b.', ('src_b',)),
+    _SlotSpec('sc', 'helper_return', 'Signed return of src_c.', ('src_c',)),
+    _SlotSpec('m1', 'helper_return', 'Signed return of mesh_1.', ('src_a', 'src_b', 'mesh_1')),
+    _SlotSpec('m2', 'helper_return', 'Signed return of mesh_2.',
+              ('src_a', 'src_b', 'src_c', 'mesh_1', 'mesh_2')),
+    _SlotSpec('result', 'outcome', 'Signed EAX at entry return.',
+              ('src_a', 'src_b', 'src_c', 'mesh_1', 'mesh_2')),
+)
+# Second program of the three-input fan-in shape (cf. merge2): three lanes meet in
+# a single fold_in.
+_TRIMERGE_SPEC = (
+    _SlotSpec('lx', 'helper_return', 'Signed return of lane_x.', ('lane_x',)),
+    _SlotSpec('ly', 'helper_return', 'Signed return of lane_y.', ('lane_y',)),
+    _SlotSpec('lz', 'helper_return', 'Signed return of lane_z.', ('lane_z',)),
+    _SlotSpec('fold', 'helper_return', 'Signed return of fold_in.',
+              ('lane_x', 'lane_y', 'lane_z', 'fold_in')),
+    _SlotSpec('result', 'outcome', 'Signed EAX at entry return.',
+              ('lane_x', 'lane_y', 'lane_z', 'fold_in')),
+)
+# Second program of the mixed chain+fan-in shape (cf. joist): a two-stage chain
+# (feeder->hone) and an independent producer (sidecar) meet in rivet.
+_JOIST2_SPEC = (
+    _SlotSpec('feed', 'helper_return', 'Signed return of feeder.', ('feeder',)),
+    _SlotSpec('hone', 'helper_return', 'Signed return of hone.', ('feeder', 'hone')),
+    _SlotSpec('side', 'helper_return', 'Signed return of sidecar.', ('sidecar',)),
+    _SlotSpec('rivet', 'helper_return', 'Signed return of rivet.',
+              ('feeder', 'hone', 'sidecar', 'rivet')),
+    _SlotSpec('result', 'outcome', 'Signed EAX at entry return.',
+              ('feeder', 'hone', 'sidecar', 'rivet')),
+)
 
 # Per-family views: name plus the helper symbol whose body is withheld (None = intact).
 _VIEWS = {
@@ -297,6 +355,16 @@ _VIEWS = {
                             ('missing-clasp', 'clasp')),
     'holdout-slice-spire': (('intact', None), ('missing-crown', 'crown'),
                             ('inversion', 'crown')),
+    'holdout-slice-prong2': (('intact', None), ('missing-dormant', 'dormant'),
+                             ('missing-spur', 'spur')),
+    'holdout-slice-confluence2': (('intact', None), ('missing-merge', 'merge_pt'),
+                                  ('missing-branch-p', 'branch_p')),
+    'holdout-slice-trellis2': (('intact', None), ('missing-mesh-1', 'mesh_1'),
+                               ('missing-mesh-2', 'mesh_2')),
+    'holdout-slice-trimerge': (('intact', None), ('missing-fold-in', 'fold_in'),
+                               ('missing-lane-x', 'lane_x')),
+    'holdout-slice-joist2': (('intact', None), ('missing-hone', 'hone'),
+                             ('missing-sidecar', 'sidecar')),
 }
 
 
@@ -488,6 +556,51 @@ def _spire(x: int) -> tuple[int, ...]:
     return u1, u2, u3, u4, u5, result
 
 
+def _prong2(x: int) -> tuple[int, ...]:
+    anchor = _i32(((_u32(x) >> 6) & 0x3ff) - 400)
+    spur = _i32(anchor + 18) if anchor < 0 else _i32(anchor * 3)
+    dorm = _i32(_i32(_u32(anchor) ^ 0x29) + 6)
+    result = _i32(spur - anchor) if (x & 1) else _i32(spur + anchor * 2)
+    return anchor, spur, dorm, result
+
+
+def _confluence2(x: int) -> tuple[int, ...]:
+    well = _i32(((_u32(x) >> 3) & 0x1ff) - 256)
+    bp = _i32(well * 2 - 4) if well < 0 else _i32(well + 11)
+    bq = _i32(_i32(_u32(well) ^ 0x52) - 8)
+    merge = _i32(bp - bq * 3)
+    result = _i32(merge + 5) if (x & 1) else _i32(merge - 2)
+    return well, bp, bq, merge, result
+
+
+def _trellis2(x: int) -> tuple[int, ...]:
+    sa = _i32((x & 0x7f) - 64)
+    sb = _i32(((_u32(x) >> 7) & 0x7f) - 64)
+    sc = _i32(((_u32(x) >> 14) & 0x7f) - 64)
+    m1 = _i32(sa * 2 - sb)
+    m2 = _i32(m1 + sc * 3)
+    result = _i32(m2 - 3) if (x & 1) else _i32(m2 + 6)
+    return sa, sb, sc, m1, m2, result
+
+
+def _trimerge(x: int) -> tuple[int, ...]:
+    lx = _i32((x & 0xff) - 128)
+    ly = _i32(((_u32(x) >> 8) & 0xff) - 128)
+    lz = _i32(((_u32(x) >> 16) & 0xff) - 128)
+    fold = _i32(lx - ly + lz * 2)
+    result = _i32(fold * 2) if (x & 1) else _i32(fold - 5)
+    return lx, ly, lz, fold, result
+
+
+def _joist2(x: int) -> tuple[int, ...]:
+    feed = _i32((x & 0x3ff) - 512)
+    hone = _i32(feed - 7) if feed < 0 else _i32(feed * 2 + 1)
+    side = _i32(((_u32(x) >> 10) & 0x3ff) - 512)
+    rivet = _i32(hone + side * 3)
+    result = _i32(rivet - 4) if (x & 1) else _i32(rivet + 9)
+    return feed, hone, side, rivet, result
+
+
 _STAGE_LAYOUT = ('The output holds the returns of stage_first, stage_middle and stage_final, '
                  'in that order. The entry applies its own signed postprocessing.')
 _BRANCH_LAYOUT = ('The output holds the returns of limb_low and limb_high, which the entry '
@@ -546,6 +659,24 @@ _BRAID_LAYOUT = ('The output holds the returns of warp_in, warp_out, weft_in, we
 _SPIRE_LAYOUT = ('The output holds the returns of rise, veer, thin, press and crown, in that '
                  'order, each stage taking the previous stage\'s return as its input. The entry '
                  'applies its own signed postprocessing to crown\'s return.')
+_PRONG2_LAYOUT = ('The output holds the returns of anchor, spur and dormant, in that order. spur '
+                  'and dormant each take anchor\'s return as their input, but the entry\'s return '
+                  'applies signed postprocessing to anchor and spur only; dormant does not reach '
+                  'it.')
+_CONFLUENCE2_LAYOUT = ('The output holds the returns of wellspring, branch_p, branch_q and '
+                       'merge_pt, in that order. branch_p and branch_q each take wellspring\'s '
+                       'return, and merge_pt takes both branch returns; the entry applies its own '
+                       'signed postprocessing to merge_pt\'s return.')
+_TRELLIS2_LAYOUT = ('The output holds the returns of src_a, src_b, src_c, then mesh_1 and mesh_2. '
+                    'mesh_1 takes src_a and src_b; mesh_2 takes mesh_1\'s return and src_c. The '
+                    'entry applies its own signed postprocessing to mesh_2\'s return.')
+_TRIMERGE_LAYOUT = ('The output holds the returns of lane_x, lane_y and lane_z, then the return of '
+                    'fold_in, which takes all three lane returns as its inputs. The entry applies '
+                    'its own signed postprocessing to fold_in\'s return.')
+_JOIST2_LAYOUT = ('The output holds the returns of feeder, hone, sidecar and rivet. hone takes '
+                  'feeder\'s return; sidecar is computed independently from the input; rivet takes '
+                  'hone\'s and sidecar\'s returns. The entry applies its own signed postprocessing '
+                  'to rivet\'s return.')
 HOLDOUT_FIXTURES = (
     _Fixture('holdout-slice-fold', 'holdout', 'O1', _STAGES,
              (-50, -1, 0, 7, 40), (-3, 13, 99), _STAGE_WIRE, _STAGE_LAYOUT, _fold,
@@ -608,6 +739,23 @@ HOLDOUT_FIXTURES = (
     _Fixture('holdout-slice-spire', 'holdout', 'O2', ('rise', 'veer', 'thin', 'press', 'crown'),
              (-50000, -1, 0, 250, 600000), (-1234, 16384, 29), _SPIRE_WIRE, _SPIRE_LAYOUT,
              _spire, facts=_SPIRE_SPEC),
+    _Fixture('holdout-slice-prong2', 'holdout', 'O2', ('anchor', 'spur', 'dormant'),
+             (-5000, -1, 0, 77, 55000), (-310, 1024, 19), _PRONG2_WIRE, _PRONG2_LAYOUT,
+             _prong2, facts=_PRONG2_SPEC),
+    _Fixture('holdout-slice-confluence2', 'holdout', 'O1',
+             ('wellspring', 'branch_p', 'branch_q', 'merge_pt'),
+             (-3000, -1, 0, 88, 45000), (-256, 512, 31), _CONFLUENCE2_WIRE, _CONFLUENCE2_LAYOUT,
+             _confluence2, facts=_CONFLUENCE2_SPEC),
+    _Fixture('holdout-slice-trellis2', 'holdout', 'O2',
+             ('src_a', 'src_b', 'src_c', 'mesh_1', 'mesh_2'),
+             (-60000, -1, 0, 222, 900000), (-4567, 32768, 13), _TRELLIS2_WIRE, _TRELLIS2_LAYOUT,
+             _trellis2, facts=_TRELLIS2_SPEC),
+    _Fixture('holdout-slice-trimerge', 'holdout', 'O1', ('lane_x', 'lane_y', 'lane_z', 'fold_in'),
+             (-90000, -1, 0, 175, 1200000), (-8800, 65536, 47), _TRIMERGE_WIRE, _TRIMERGE_LAYOUT,
+             _trimerge, facts=_TRIMERGE_SPEC),
+    _Fixture('holdout-slice-joist2', 'holdout', 'O2', ('feeder', 'hone', 'sidecar', 'rivet'),
+             (-20000, -1, 0, 301, 300000), (-999, 1024, 22), _JOIST2_WIRE, _JOIST2_LAYOUT,
+             _joist2, facts=_JOIST2_SPEC),
 )
 
 

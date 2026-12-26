@@ -425,6 +425,24 @@ correct trace). Pattern matches v7 (also failed its gate). Nothing released; ada
       exact, over-abstention fails every view and overclaiming every abstain view,
       contamination-vs-shipped max 0.45 (unchanged; new families all <=0.21), intra-holdout max
       0.47 source / 0.38 shape (threshold 0.92). bridge_lab.py untouched.
+- [~] Scale-up fifth increment (2026-12-27, local main, NOT pushed). Five second-programs for the
+      highest-value singleton shapes, so every high-value shape now has >=2 independent programs
+      (defends against a model memorising one byte-pattern per structure). Distinct arithmetic and
+      helper names, near-dup guarded: `prong2` (shared-root partial — anchor+spur+dormant, return
+      uses anchor+spur only; missing-dormant 5/15, missing-spur 10/10), `confluence2` (helper
+      reconvergence — wellspring + branch_p/branch_q into merge_pt; missing-merge 10/15,
+      missing-branch-p 15/10), `trellis2` (combiner tree — mesh_1(a,b) then mesh_2(mesh_1,c);
+      missing-mesh-1 15/15, missing-mesh-2 10/20), `trimerge` (3-input fan-in — three lanes into
+      fold_in; missing-fold-in 10/15, missing-lane-x 15/10), `joist2` (chain+fan-in — feeder->hone
+      welded to sidecar in rivet; missing-hone 15/10, missing-sidecar 15/10). Each matches its
+      first-program sibling's signal exactly. Holdout now **72 tasks / 24 families**, view kinds
+      abstain 43 / intact 24 / recover 5, challenge `2f3ba795`. Verified: ruff clean, oracles match
+      native (freeze cross-check), 72/72 references exact, over-abstention fails every view and
+      overclaiming every abstain view, contamination-vs-shipped max 0.45 (unchanged; new families
+      all <=0.22), intra-holdout max 0.47 source / 0.58 shape (rose as expected since second
+      programs share their shape; threshold 0.92). bridge_lab.py untouched. Self-written scaling
+      stops here: distinct shapes are covered and each high-value shape has >=2 programs; further
+      marginal value is OSS-breadth (separate scope) not more self-written families.
 - [ ] Build Veyra-Bench 200-task set + a frozen, independently reviewed blind holdout.
 - [ ] Curate Veyra-Corpus 500–2,000 with provenance/rights + family-leakage checks.
 
