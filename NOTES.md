@@ -404,6 +404,27 @@ correct trace). Pattern matches v7 (also failed its gate). Nothing released; ada
       42/42 references exact, over-abstention fails every view and overclaiming every abstain
       view, contamination-vs-shipped max 0.45, intra-holdout max 0.47 source / 0.38 shape
       (threshold 0.92). bridge_lab.py untouched.
+- [~] Scale-up fourth increment (2026-12-27, local main, NOT pushed). Five more families via the
+      spec path, each a dependency fingerprint not yet present (covers the distinct DAG shapes the
+      spec path cleanly expresses; further self-written growth is mostly more programs per shape):
+      `trident` (shared root, three arms the return consumes in full — distinct from diamond's two
+      arms and triad's no-root; withhold a fork → fork+result abstain, stem+other two forks
+      answerable, 10/15); `prong` (shared root, two arms, but the return uses root + live arm only
+      — the idle arm is recorded yet never reaches the return; withhold idle → only idle abstains
+      5/15, strongest anti-over-abstention case; withhold live → live+result abstain 10/10);
+      `joist` (mixed chain+fan-in — a 2-stage chain `intake->refine` welded to an independent flat
+      producer `offshoot`; withhold refine → refine+weld+result abstain 15/10; withhold offshoot →
+      offshoot+weld+result abstain 15/10; the untouched arm holds either way); `braid` (two
+      independent 2-stage chains converging in a `clasp` helper — distinct from trellis's
+      flat-generator combiners; withhold a chain's 2nd stage → that stage+clasp+result abstain
+      15/15; withhold clasp → clasp+result abstain 10/20, both chains answerable); `spire` (depth-5
+      linear chain, deeper than the depth-4 cascades; `missing-crown` taints crown+result 10/20, an
+      `inversion` view recovers both from a recorded-result card — 5th recover view). Holdout now
+      **57 tasks / 19 families**, view kinds abstain 33 / intact 19 / recover 5, challenge
+      `9099fde6`. Verified: ruff clean, oracles match native (freeze cross-check), 57/57 references
+      exact, over-abstention fails every view and overclaiming every abstain view,
+      contamination-vs-shipped max 0.45 (unchanged; new families all <=0.21), intra-holdout max
+      0.47 source / 0.38 shape (threshold 0.92). bridge_lab.py untouched.
 - [ ] Build Veyra-Bench 200-task set + a frozen, independently reviewed blind holdout.
 - [ ] Curate Veyra-Corpus 500–2,000 with provenance/rights + family-leakage checks.
 

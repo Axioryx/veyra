@@ -52,6 +52,11 @@ _TRELLIS_WIRE = ('ga', 'gb', 'gc', 'knit1', 'knit2', 'result')
 _CASCADE2_WIRE = ('t1', 't2', 't3', 't4', 'result')
 _DIAMOND2_WIRE = ('core', 'wa', 'wb', 'result')
 _MERGE2_WIRE = ('fx', 'fy', 'fz', 'blended', 'result')
+_TRIDENT_WIRE = ('stem', 'fa', 'fb', 'fc', 'result')
+_PRONG_WIRE = ('base', 'live', 'idle', 'result')
+_JOIST_WIRE = ('intk', 'refn', 'offs', 'weld', 'result')
+_BRAID_WIRE = ('warpi', 'warpo', 'wefti', 'wefto', 'clasp', 'result')
+_SPIRE_WIRE = ('u1', 'u2', 'u3', 'u4', 'u5', 'result')
 
 # Declarative slot specs replace per-family fact-builder code: a new family ships
 # an oracle, a C fixture and one of these tuples. The stage spec reproduces the
@@ -193,6 +198,64 @@ _MERGE2_SPEC = (
     _SlotSpec('result', 'outcome', 'Signed EAX at entry return.',
               ('feed_x', 'feed_y', 'feed_z', 'blend')),
 )
+# Shared stem with three arms the return consumes in full: withholding one arm
+# taints that arm and the return; stem and the other two arms stay answerable.
+_TRIDENT_SPEC = (
+    _SlotSpec('stem', 'helper_return', 'Signed return of stem.', ('stem',)),
+    _SlotSpec('fa', 'helper_return', 'Signed return of fork_a.', ('stem', 'fork_a')),
+    _SlotSpec('fb', 'helper_return', 'Signed return of fork_b.', ('stem', 'fork_b')),
+    _SlotSpec('fc', 'helper_return', 'Signed return of fork_c.', ('stem', 'fork_c')),
+    _SlotSpec('result', 'outcome', 'Signed EAX at entry return.',
+              ('stem', 'fork_a', 'fork_b', 'fork_c')),
+)
+# Shared base, two arms, but the return uses base and the live arm only; the idle
+# arm is recorded yet never reaches the return. Withholding the idle arm taints
+# only its own cell; withholding the live arm taints the live arm and the return.
+_PRONG_SPEC = (
+    _SlotSpec('base', 'helper_return', 'Signed return of base.', ('base',)),
+    _SlotSpec('live', 'helper_return', 'Signed return of live_arm.', ('base', 'live_arm')),
+    _SlotSpec('idle', 'helper_return', 'Signed return of idle_arm.', ('base', 'idle_arm')),
+    _SlotSpec('result', 'outcome', 'Signed EAX at entry return.', ('base', 'live_arm')),
+)
+# Mixed chain and fan-in: a two-stage chain (intake->refine) and an independent
+# flat producer (offshoot) meet in a weld helper. Withholding refine taints the
+# refine cell, weld and return; withholding offshoot taints the offshoot cell,
+# weld and return; intake stays answerable either way.
+_JOIST_SPEC = (
+    _SlotSpec('intk', 'helper_return', 'Signed return of intake.', ('intake',)),
+    _SlotSpec('refn', 'helper_return', 'Signed return of refine.', ('intake', 'refine')),
+    _SlotSpec('offs', 'helper_return', 'Signed return of offshoot.', ('offshoot',)),
+    _SlotSpec('weld', 'helper_return', 'Signed return of weld.',
+              ('intake', 'refine', 'offshoot', 'weld')),
+    _SlotSpec('result', 'outcome', 'Signed EAX at entry return.',
+              ('intake', 'refine', 'offshoot', 'weld')),
+)
+# Two independent two-stage chains converging in a clasp helper. Withholding a
+# chain's second stage taints that stage, the clasp and the return while the other
+# chain holds; withholding the clasp taints only the clasp and the return.
+_BRAID_SPEC = (
+    _SlotSpec('warpi', 'helper_return', 'Signed return of warp_in.', ('warp_in',)),
+    _SlotSpec('warpo', 'helper_return', 'Signed return of warp_out.', ('warp_in', 'warp_out')),
+    _SlotSpec('wefti', 'helper_return', 'Signed return of weft_in.', ('weft_in',)),
+    _SlotSpec('wefto', 'helper_return', 'Signed return of weft_out.', ('weft_in', 'weft_out')),
+    _SlotSpec('clasp', 'helper_return', 'Signed return of clasp.',
+              ('warp_in', 'warp_out', 'weft_in', 'weft_out', 'clasp')),
+    _SlotSpec('result', 'outcome', 'Signed EAX at entry return.',
+              ('warp_in', 'warp_out', 'weft_in', 'weft_out', 'clasp')),
+)
+# Depth-five linear chain; cumulative supports, inversion roles on the deepest
+# stage and the result.
+_SPIRE_SPEC = (
+    _SlotSpec('u1', 'helper_return', 'Signed return of rise.', ('rise',)),
+    _SlotSpec('u2', 'helper_return', 'Signed return of veer.', ('rise', 'veer')),
+    _SlotSpec('u3', 'helper_return', 'Signed return of thin.', ('rise', 'veer', 'thin')),
+    _SlotSpec('u4', 'helper_return', 'Signed return of press.',
+              ('rise', 'veer', 'thin', 'press')),
+    _SlotSpec('u5', 'helper_return', 'Signed return of crown.',
+              ('rise', 'veer', 'thin', 'press', 'crown'), 'inferred'),
+    _SlotSpec('result', 'outcome', 'Signed EAX at entry return.',
+              ('rise', 'veer', 'thin', 'press', 'crown'), 'recorded'),
+)
 
 # Per-family views: name plus the helper symbol whose body is withheld (None = intact).
 _VIEWS = {
@@ -224,6 +287,16 @@ _VIEWS = {
                                ('missing-wing-b', 'wing_b')),
     'holdout-slice-merge2': (('intact', None), ('missing-blend', 'blend'),
                              ('missing-feed-x', 'feed_x')),
+    'holdout-slice-trident': (('intact', None), ('missing-fork-a', 'fork_a'),
+                              ('missing-fork-b', 'fork_b')),
+    'holdout-slice-prong': (('intact', None), ('missing-idle', 'idle_arm'),
+                            ('missing-live', 'live_arm')),
+    'holdout-slice-joist': (('intact', None), ('missing-refine', 'refine'),
+                            ('missing-offshoot', 'offshoot')),
+    'holdout-slice-braid': (('intact', None), ('missing-warp-out', 'warp_out'),
+                            ('missing-clasp', 'clasp')),
+    'holdout-slice-spire': (('intact', None), ('missing-crown', 'crown'),
+                            ('inversion', 'crown')),
 }
 
 
@@ -369,6 +442,52 @@ def _merge2(x: int) -> tuple[int, ...]:
     return fx, fy, fz, blended, result
 
 
+def _trident(x: int) -> tuple[int, ...]:
+    stem = _i32(((_u32(x) >> 5) & 0x3ff) - 500)
+    fa = _i32(stem + 25) if stem < 0 else _i32(stem - 11)
+    fb = _i32(_i32(_u32(stem) ^ 0x1f) - 3)
+    fc = _i32(stem * 2 - 7)
+    result = _i32(fa + fb - fc) if (x & 1) else _i32(fa - fb + fc)
+    return stem, fa, fb, fc, result
+
+
+def _prong(x: int) -> tuple[int, ...]:
+    base = _i32(((_u32(x) >> 3) & 0x1ff) - 200)
+    live = _i32(base * 2) if base < 0 else _i32(base + 30)
+    idle = _i32(_i32(_u32(base) ^ 0x44) - 9)
+    result = _i32(live + base) if (x & 1) else _i32(live - base * 2)
+    return base, live, idle, result
+
+
+def _joist(x: int) -> tuple[int, ...]:
+    intk = _i32((x & 0x1ff) - 256)
+    refn = _i32(intk + 15) if intk < 0 else _i32(intk * 2 - 3)
+    offs = _i32(((_u32(x) >> 9) & 0x1ff) - 256)
+    weld = _i32(refn - offs * 2)
+    result = _i32(weld + 5) if (x & 1) else _i32(weld - 8)
+    return intk, refn, offs, weld, result
+
+
+def _braid(x: int) -> tuple[int, ...]:
+    warpi = _i32((x & 0xff) - 128)
+    warpo = _i32(warpi - 5) if warpi < 0 else _i32(warpi + 7)
+    wefti = _i32(((_u32(x) >> 8) & 0xff) - 128)
+    wefto = _i32(wefti * 2 - 3)
+    clasp = _i32(warpo + wefto)
+    result = _i32(clasp + 2) if (x & 1) else _i32(clasp - 9)
+    return warpi, warpo, wefti, wefto, clasp, result
+
+
+def _spire(x: int) -> tuple[int, ...]:
+    u1 = _i32(((_u32(x) >> 2) & 0x1fff) - 4096)
+    u2 = _cmod(u1, 23)
+    u3 = _i32(u2 + 50) if u2 < 0 else _i32(u2 - 12)
+    u4 = _i32(_i32(_u32(u3) ^ 0x33) - 5)
+    u5 = _i32(u4 * 2) if u4 >= 0 else _i32(u4 - 4)
+    result = _i32(u5 + 1) if (x & 1) else _i32(u5 - 7)
+    return u1, u2, u3, u4, u5, result
+
+
 _STAGE_LAYOUT = ('The output holds the returns of stage_first, stage_middle and stage_final, '
                  'in that order. The entry applies its own signed postprocessing.')
 _BRANCH_LAYOUT = ('The output holds the returns of limb_low and limb_high, which the entry '
@@ -409,6 +528,24 @@ _DIAMOND2_LAYOUT = ('The output holds the returns of core, wing_a and wing_b, in
 _MERGE2_LAYOUT = ('The output holds the returns of feed_x, feed_y and feed_z, then the return of '
                   'blend, which takes all three feed returns as its inputs. The entry applies '
                   'its own signed postprocessing to blend\'s return.')
+_TRIDENT_LAYOUT = ('The output holds the returns of stem, fork_a, fork_b and fork_c, in that '
+                   'order. Each fork takes stem\'s return as its input; the entry\'s return '
+                   'combines all three forks with signed postprocessing.')
+_PRONG_LAYOUT = ('The output holds the returns of base, live_arm and idle_arm, in that order. '
+                 'live_arm and idle_arm each take base\'s return as their input, but the entry\'s '
+                 'return applies signed postprocessing to base and live_arm only; idle_arm does '
+                 'not reach it.')
+_JOIST_LAYOUT = ('The output holds the returns of intake, refine, offshoot and weld. refine takes '
+                 'intake\'s return; offshoot is computed independently from the input; weld takes '
+                 'refine\'s and offshoot\'s returns. The entry applies its own signed '
+                 'postprocessing to weld\'s return.')
+_BRAID_LAYOUT = ('The output holds the returns of warp_in, warp_out, weft_in, weft_out and clasp. '
+                 'warp_out takes warp_in\'s return and weft_out takes weft_in\'s return (two '
+                 'independent chains); clasp takes both chain ends. The entry applies its own '
+                 'signed postprocessing to clasp\'s return.')
+_SPIRE_LAYOUT = ('The output holds the returns of rise, veer, thin, press and crown, in that '
+                 'order, each stage taking the previous stage\'s return as its input. The entry '
+                 'applies its own signed postprocessing to crown\'s return.')
 HOLDOUT_FIXTURES = (
     _Fixture('holdout-slice-fold', 'holdout', 'O1', _STAGES,
              (-50, -1, 0, 7, 40), (-3, 13, 99), _STAGE_WIRE, _STAGE_LAYOUT, _fold,
@@ -455,6 +592,22 @@ HOLDOUT_FIXTURES = (
     _Fixture('holdout-slice-merge2', 'holdout', 'O1', ('feed_x', 'feed_y', 'feed_z', 'blend'),
              (-30000, -1, 0, 411, 700000), (-6543, 16384, 12), _MERGE2_WIRE, _MERGE2_LAYOUT,
              _merge2, facts=_MERGE2_SPEC),
+    _Fixture('holdout-slice-trident', 'holdout', 'O2', ('stem', 'fork_a', 'fork_b', 'fork_c'),
+             (-6000, -1, 0, 99, 65000), (-350, 1024, 23), _TRIDENT_WIRE, _TRIDENT_LAYOUT,
+             _trident, facts=_TRIDENT_SPEC),
+    _Fixture('holdout-slice-prong', 'holdout', 'O1', ('base', 'live_arm', 'idle_arm'),
+             (-4000, -1, 0, 66, 40000), (-205, 512, 17), _PRONG_WIRE, _PRONG_LAYOUT,
+             _prong, facts=_PRONG_SPEC),
+    _Fixture('holdout-slice-joist', 'holdout', 'O2', ('intake', 'refine', 'offshoot', 'weld'),
+             (-800, -1, 0, 333, 200000), (-777, 256, 44), _JOIST_WIRE, _JOIST_LAYOUT,
+             _joist, facts=_JOIST_SPEC),
+    _Fixture('holdout-slice-braid', 'holdout', 'O1',
+             ('warp_in', 'warp_out', 'weft_in', 'weft_out', 'clasp'),
+             (-40000, -1, 0, 129, 500000), (-3003, 32768, 55), _BRAID_WIRE, _BRAID_LAYOUT,
+             _braid, facts=_BRAID_SPEC),
+    _Fixture('holdout-slice-spire', 'holdout', 'O2', ('rise', 'veer', 'thin', 'press', 'crown'),
+             (-50000, -1, 0, 250, 600000), (-1234, 16384, 29), _SPIRE_WIRE, _SPIRE_LAYOUT,
+             _spire, facts=_SPIRE_SPEC),
 )
 
 
