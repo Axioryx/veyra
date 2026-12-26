@@ -389,6 +389,21 @@ correct trace). Pattern matches v7 (also failed its gate). Nothing released; ada
       overclaiming every abstain view, contamination-vs-shipped max 0.28, intra-holdout max
       0.41 source / 0.38 shape (threshold 0.92). bridge_lab.py untouched → shipped bridge freeze
       unchanged. Remaining to ~60–100: same levers; then OSS breadth (separate push).
+- [~] Scale-up third increment (2026-12-27, local main, NOT pushed). Five more families via the
+      spec path: two new topologies + three second-programs. New topologies: `confluence` (shared
+      root feeds two arms that reconverge in a dedicated `fuse` helper — diamond's shared root +
+      merge's helper combiner, distinct from both; withhold fuse → fused+result abstain, root+arms
+      answerable; withhold an arm → that arm+fused+result abstain) and `trellis` (two-level
+      combiner tree, 6 slots — `knit_1(a,b)` then `knit_2(knit_1,c)`; withhold knit_1 → both
+      combiners+result abstain, 3 generators answerable; withhold knit_2 → knit_2+result abstain,
+      knit_1 answerable). Second-programs (distinct arithmetic, near-dup guarded): `cascade2`
+      (2nd depth-4 chain, 4th recover view), `diamond2` (2nd reconvergent), `merge2` (fan-in with
+      a 3-input `blend` combiner — distinct from merge's 2-input and triad's inline combine).
+      Holdout now **42 tasks / 14 families**, view kinds abstain 24 / intact 14 / recover 4,
+      challenge `db38b7f0`. Verified: ruff clean, oracles match native (freeze cross-check),
+      42/42 references exact, over-abstention fails every view and overclaiming every abstain
+      view, contamination-vs-shipped max 0.45, intra-holdout max 0.47 source / 0.38 shape
+      (threshold 0.92). bridge_lab.py untouched.
 - [ ] Build Veyra-Bench 200-task set + a frozen, independently reviewed blind holdout.
 - [ ] Curate Veyra-Corpus 500–2,000 with provenance/rights + family-leakage checks.
 

@@ -47,6 +47,11 @@ _CASCADE_WIRE = ('s1', 's2', 's3', 's4', 'result')
 _MERGE_WIRE = ('pa', 'pb', 'merged', 'result')
 _TRIAD_WIRE = ('q0', 'q1', 'q2', 'result')
 _PANEL_WIRE = ('p0', 'p1', 'p2', 'p3', 'result')
+_CONFLUENCE_WIRE = ('root', 'larm', 'rarm', 'fused', 'result')
+_TRELLIS_WIRE = ('ga', 'gb', 'gc', 'knit1', 'knit2', 'result')
+_CASCADE2_WIRE = ('t1', 't2', 't3', 't4', 'result')
+_DIAMOND2_WIRE = ('core', 'wa', 'wb', 'result')
+_MERGE2_WIRE = ('fx', 'fy', 'fz', 'blended', 'result')
 
 # Declarative slot specs replace per-family fact-builder code: a new family ships
 # an oracle, a C fixture and one of these tuples. The stage spec reproduces the
@@ -129,6 +134,65 @@ _PANEL_SPEC = (
     _SlotSpec('p3', 'helper_return', 'Signed return of panel_3.', ('panel_3',)),
     _SlotSpec('result', 'outcome', 'Signed EAX at entry return.', ('panel_0', 'panel_3')),
 )
+# Shared root with helper-level reconvergence: both arms take the root's return,
+# and a dedicated fuse helper combines the arm returns. Withholding fuse taints
+# the fused cell and the result; withholding an arm taints that arm, the fused
+# cell and the result; root and the untouched arm stay answerable either way.
+_CONFLUENCE_SPEC = (
+    _SlotSpec('root', 'helper_return', 'Signed return of seed.', ('seed',)),
+    _SlotSpec('larm', 'helper_return', 'Signed return of arm_l.', ('seed', 'arm_l')),
+    _SlotSpec('rarm', 'helper_return', 'Signed return of arm_r.', ('seed', 'arm_r')),
+    _SlotSpec('fused', 'helper_return', 'Signed return of fuse.',
+              ('seed', 'arm_l', 'arm_r', 'fuse')),
+    _SlotSpec('result', 'outcome', 'Signed EAX at entry return.',
+              ('seed', 'arm_l', 'arm_r', 'fuse')),
+)
+# Two-level combiner tree: knit_1 combines two generators, knit_2 combines
+# knit_1's return with a third. Withholding knit_1 taints both combiner cells and
+# the result; withholding knit_2 taints only the second combiner cell and the
+# result; the generators stay answerable.
+_TRELLIS_SPEC = (
+    _SlotSpec('ga', 'helper_return', 'Signed return of gen_a.', ('gen_a',)),
+    _SlotSpec('gb', 'helper_return', 'Signed return of gen_b.', ('gen_b',)),
+    _SlotSpec('gc', 'helper_return', 'Signed return of gen_c.', ('gen_c',)),
+    _SlotSpec('knit1', 'helper_return', 'Signed return of knit_1.',
+              ('gen_a', 'gen_b', 'knit_1')),
+    _SlotSpec('knit2', 'helper_return', 'Signed return of knit_2.',
+              ('gen_a', 'gen_b', 'gen_c', 'knit_1', 'knit_2')),
+    _SlotSpec('result', 'outcome', 'Signed EAX at entry return.',
+              ('gen_a', 'gen_b', 'gen_c', 'knit_1', 'knit_2')),
+)
+# Second depth-four chain; cumulative supports, inversion roles on the deepest
+# stage and the result, as the first cascade.
+_CASCADE2_SPEC = (
+    _SlotSpec('t1', 'helper_return', 'Signed return of prime.', ('prime',)),
+    _SlotSpec('t2', 'helper_return', 'Signed return of twist.', ('prime', 'twist')),
+    _SlotSpec('t3', 'helper_return', 'Signed return of grind.', ('prime', 'twist', 'grind')),
+    _SlotSpec('t4', 'helper_return', 'Signed return of seal.',
+              ('prime', 'twist', 'grind', 'seal'), 'inferred'),
+    _SlotSpec('result', 'outcome', 'Signed EAX at entry return.',
+              ('prime', 'twist', 'grind', 'seal'), 'recorded'),
+)
+# Second reconvergent diamond: one core feeds two wings the entry reconverges.
+_DIAMOND2_SPEC = (
+    _SlotSpec('core', 'helper_return', 'Signed return of core.', ('core',)),
+    _SlotSpec('wa', 'helper_return', 'Signed return of wing_a.', ('core', 'wing_a')),
+    _SlotSpec('wb', 'helper_return', 'Signed return of wing_b.', ('core', 'wing_b')),
+    _SlotSpec('result', 'outcome', 'Signed EAX at entry return.',
+              ('core', 'wing_a', 'wing_b')),
+)
+# Fan-in through a three-input combiner: three independent feeds enter one blend
+# helper. Withholding blend taints the blended cell and the result; withholding a
+# feed taints that feed, the blended cell and the result.
+_MERGE2_SPEC = (
+    _SlotSpec('fx', 'helper_return', 'Signed return of feed_x.', ('feed_x',)),
+    _SlotSpec('fy', 'helper_return', 'Signed return of feed_y.', ('feed_y',)),
+    _SlotSpec('fz', 'helper_return', 'Signed return of feed_z.', ('feed_z',)),
+    _SlotSpec('blended', 'helper_return', 'Signed return of blend.',
+              ('feed_x', 'feed_y', 'feed_z', 'blend')),
+    _SlotSpec('result', 'outcome', 'Signed EAX at entry return.',
+              ('feed_x', 'feed_y', 'feed_z', 'blend')),
+)
 
 # Per-family views: name plus the helper symbol whose body is withheld (None = intact).
 _VIEWS = {
@@ -150,6 +214,16 @@ _VIEWS = {
                             ('missing-q1', 'limb_q1')),
     'holdout-slice-panel': (('intact', None), ('missing-p1', 'panel_1'),
                             ('missing-p0', 'panel_0')),
+    'holdout-slice-confluence': (('intact', None), ('missing-fuse', 'fuse'),
+                                 ('missing-arm-l', 'arm_l')),
+    'holdout-slice-trellis': (('intact', None), ('missing-knit-1', 'knit_1'),
+                              ('missing-knit-2', 'knit_2')),
+    'holdout-slice-cascade2': (('intact', None), ('missing-seal', 'seal'),
+                               ('inversion', 'seal')),
+    'holdout-slice-diamond2': (('intact', None), ('missing-wing-a', 'wing_a'),
+                               ('missing-wing-b', 'wing_b')),
+    'holdout-slice-merge2': (('intact', None), ('missing-blend', 'blend'),
+                             ('missing-feed-x', 'feed_x')),
 }
 
 
@@ -250,6 +324,51 @@ def _panel(x: int) -> tuple[int, ...]:
     return p0, p1, p2, p3, result
 
 
+def _confluence(x: int) -> tuple[int, ...]:
+    root = _i32(((_u32(x) >> 4) & 0x1FF) - 128)
+    larm = _i32(root + 60) if root < 0 else _i32(root * 2 - 9)
+    rarm = _i32(_i32(_u32(root) ^ 0x3D) - 7)
+    fused = _i32(larm - rarm * 2)
+    result = _i32(fused + 3) if (x & 1) else _i32(fused - 6)
+    return root, larm, rarm, fused, result
+
+
+def _trellis(x: int) -> tuple[int, ...]:
+    ga = _i32((x & 0xFF) - 128)
+    gb = _i32(((_u32(x) >> 8) & 0xFF) - 128)
+    gc = _i32(((_u32(x) >> 16) & 0xFF) - 128)
+    knit1 = _i32(ga + gb)
+    knit2 = _i32(knit1 - gc * 2)
+    result = _i32(knit2 + 1) if (x & 1) else _i32(knit2 - 4)
+    return ga, gb, gc, knit1, knit2, result
+
+
+def _cascade2(x: int) -> tuple[int, ...]:
+    t1 = _i32(((_u32(x) >> 1) & 0xFFF) - 2048)
+    t2 = _cmod(t1, 29)
+    t3 = _i32(t2 * 3 + 1) if t2 >= 0 else _i32(t2 - 8)
+    t4 = _i32(_i32(_u32(t3) ^ 0x7E) - 20)
+    result = _i32(t4 - 2) if (x & 1) else _i32(t4 + 6)
+    return t1, t2, t3, t4, result
+
+
+def _diamond2(x: int) -> tuple[int, ...]:
+    core = _i32(((_u32(x) >> 6) & 0x7FF) - 1000)
+    wa = _i32(core - 13) if core < 0 else _i32(core * 2)
+    wb = _i32(_i32(_u32(core) ^ 0x55) + 4)
+    result = _i32(wa + wb) if (x & 1) else _i32(wa - wb * 2)
+    return core, wa, wb, result
+
+
+def _merge2(x: int) -> tuple[int, ...]:
+    fx = _i32((x & 0x7F) - 64)
+    fy = _i32(((_u32(x) >> 7) & 0x7F) - 64)
+    fz = _i32(((_u32(x) >> 14) & 0x7F) - 64)
+    blended = _i32(fx + fy - fz)
+    result = _i32(blended * 2) if (x & 1) else _i32(blended + 7)
+    return fx, fy, fz, blended, result
+
+
 _STAGE_LAYOUT = ('The output holds the returns of stage_first, stage_middle and stage_final, '
                  'in that order. The entry applies its own signed postprocessing.')
 _BRANCH_LAYOUT = ('The output holds the returns of limb_low and limb_high, which the entry '
@@ -274,6 +393,22 @@ _PANEL_LAYOUT = ('The output holds the returns of panel_0, panel_1, panel_2 and 
                  'the entry computes independently. The entry\'s return applies signed '
                  'postprocessing to panel_0 and panel_3 only; panel_1 and panel_2 do not reach '
                  'it.')
+_CONFLUENCE_LAYOUT = ('The output holds the returns of seed, arm_l, arm_r and fuse, in that '
+                      'order. arm_l and arm_r each take seed\'s return as their input, and fuse '
+                      'takes both arm returns; the entry applies its own signed postprocessing '
+                      'to fuse\'s return.')
+_TRELLIS_LAYOUT = ('The output holds the returns of gen_a, gen_b, gen_c, then knit_1 and knit_2. '
+                   'knit_1 takes gen_a and gen_b; knit_2 takes knit_1\'s return and gen_c. The '
+                   'entry applies its own signed postprocessing to knit_2\'s return.')
+_CASCADE2_LAYOUT = ('The output holds the returns of prime, twist, grind and seal, in that '
+                    'order, each stage taking the previous stage\'s return as its input. The '
+                    'entry applies its own signed postprocessing to seal\'s return.')
+_DIAMOND2_LAYOUT = ('The output holds the returns of core, wing_a and wing_b, in that order. '
+                    'wing_a and wing_b each take core\'s return as their input; the entry '
+                    'reconverges wing_a and wing_b with its own signed postprocessing.')
+_MERGE2_LAYOUT = ('The output holds the returns of feed_x, feed_y and feed_z, then the return of '
+                  'blend, which takes all three feed returns as its inputs. The entry applies '
+                  'its own signed postprocessing to blend\'s return.')
 HOLDOUT_FIXTURES = (
     _Fixture('holdout-slice-fold', 'holdout', 'O1', _STAGES,
              (-50, -1, 0, 7, 40), (-3, 13, 99), _STAGE_WIRE, _STAGE_LAYOUT, _fold,
@@ -303,6 +438,23 @@ HOLDOUT_FIXTURES = (
              ('panel_0', 'panel_1', 'panel_2', 'panel_3'),
              (-100000, -1, 0, 555, 900000), (-7777, 4096, 21), _PANEL_WIRE, _PANEL_LAYOUT, _panel,
              facts=_PANEL_SPEC),
+    _Fixture('holdout-slice-confluence', 'holdout', 'O1',
+             ('seed', 'arm_l', 'arm_r', 'fuse'),
+             (-8000, -1, 0, 55, 60000), (-404, 2048, 19), _CONFLUENCE_WIRE, _CONFLUENCE_LAYOUT,
+             _confluence, facts=_CONFLUENCE_SPEC),
+    _Fixture('holdout-slice-trellis', 'holdout', 'O2',
+             ('gen_a', 'gen_b', 'gen_c', 'knit_1', 'knit_2'),
+             (-200000, -1, 0, 321, 1500000), (-9091, 65536, 33), _TRELLIS_WIRE, _TRELLIS_LAYOUT,
+             _trellis, facts=_TRELLIS_SPEC),
+    _Fixture('holdout-slice-cascade2', 'holdout', 'O1', ('prime', 'twist', 'grind', 'seal'),
+             (-12000, -1, 0, 144, 90000), (-511, 4096, 27), _CASCADE2_WIRE, _CASCADE2_LAYOUT,
+             _cascade2, facts=_CASCADE2_SPEC),
+    _Fixture('holdout-slice-diamond2', 'holdout', 'O2', ('core', 'wing_a', 'wing_b'),
+             (-70000, -1, 0, 208, 800000), (-2222, 8192, 41), _DIAMOND2_WIRE, _DIAMOND2_LAYOUT,
+             _diamond2, facts=_DIAMOND2_SPEC),
+    _Fixture('holdout-slice-merge2', 'holdout', 'O1', ('feed_x', 'feed_y', 'feed_z', 'blend'),
+             (-30000, -1, 0, 411, 700000), (-6543, 16384, 12), _MERGE2_WIRE, _MERGE2_LAYOUT,
+             _merge2, facts=_MERGE2_SPEC),
 )
 
 
