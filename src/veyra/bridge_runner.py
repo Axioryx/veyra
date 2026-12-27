@@ -844,6 +844,31 @@ def _evaluate(case: Case, submission: Submission, task: Task) -> _Evaluated:
                       full_scope)
 
 
+def _calibration(partial: Counter, failures: Counter) -> dict:
+    """Score the model on its intended job: deciding what is determined vs
+    undetermined, keeping determinate values, and not overclaiming. Exact value
+    computation is the deterministic verifier's job, so it is excluded here.
+    All inputs are already-aggregated counters, so this adds no new traversal."""
+    unknown_total = partial['unknown_total']
+    unknown_abstained = partial['unknown_abstained']
+    known_total = partial['known_partial_total']
+    over_abstention = failures['unnecessary_abstention']
+    overclaims = (failures['missing_evidence_overclaiming']
+                  + failures['unsupported_behavioural_claim'])
+    return {
+        # recall: of truly-undetermined slots, how many were correctly abstained
+        'abstention_recall': _rate(unknown_abstained, unknown_total),
+        # precision: of abstentions, how many were on genuinely undetermined slots
+        'abstention_precision': _rate(unknown_abstained, unknown_abstained + over_abstention),
+        # of determinate slots, how many were wrongly abstained on (lower is better)
+        'over_abstention_rate': _rate(over_abstention, known_total),
+        # of determinate slots, how many kept their known value (higher is better)
+        'known_preservation_rate': _rate(partial['known_partial_preserved'], known_total),
+        'over_abstentions': over_abstention,
+        'overclaims': overclaims,
+    }
+
+
 def _summary(rows: list[tuple[Case, _Evaluated]]) -> dict:
     status = Counter(row.submission.status for _, row in rows)
     attempts = len(rows) - status['not_run']
@@ -903,6 +928,7 @@ def _summary(rows: list[tuple[Case, _Evaluated]]) -> dict:
         'claims_submitted': submitted, 'unsupported_claims': unsupported,
         'unsupported_claim_rate': _rate(unsupported, submitted),
         'failure_categories': dict(failures),
+        'calibration': _calibration(partial, failures),
         'parse_failure_rate': _rate(status['parse_error'], attempts),
         'format_failure_rate': _rate(status['format_error'], attempts),
         'grounding_failure_rate': _rate(status['grounding_error'], attempts),
