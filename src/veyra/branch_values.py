@@ -21,16 +21,23 @@ _STACK = re.compile(r'DWORD PTR \[(rbp|rsp)([+-]0x[0-9a-f]{1,4})?\]')
 _LEA = re.compile(
     r'\[([a-z][a-z0-9]*)(?:\*([1248])|\+([a-z][a-z0-9]*)\*([1248]))?([+-]0x[0-9a-f]+)?\]'
 )
-_SAVED = ('rbp', 'rbx', 'rsi', 'rdi')
+_SAVED = ('rbp', 'rbx', 'rsi', 'rdi', 'r12', 'r13', 'r14', 'r15')
 _REGS = {name: (name, 64) for name in ('rax', 'rcx', 'rdx', 'r8', 'rsp', *_SAVED)}
 _REGS.update({name: (base, 32) for name, base in (
     ('eax', 'rax'), ('ecx', 'rcx'), ('edx', 'rdx'), ('r8d', 'r8'),
     ('ebx', 'rbx'), ('esi', 'rsi'), ('edi', 'rdi'), ('ebp', 'rbp'),
+    ('r12d', 'r12'), ('r13d', 'r13'), ('r14d', 'r14'), ('r15d', 'r15'),
 )})
 _LOW_BYTE = {reg: base for reg, base in (
     ('al', 'eax'), ('cl', 'ecx'), ('dl', 'edx'), ('r8b', 'r8d'),
     ('bl', 'ebx'), ('sil', 'esi'), ('dil', 'edi'), ('bpl', 'ebp'),
 )}
+# A byte source for MOVZX, as the 32-bit register holding it and its bit offset.
+_MOVZX_SRC = {
+    'al': ('eax', 0), 'ah': ('eax', 8), 'cl': ('ecx', 0), 'ch': ('ecx', 8),
+    'dl': ('edx', 0), 'dh': ('edx', 8), 'bl': ('ebx', 0), 'bh': ('ebx', 8),
+    'sil': ('esi', 0), 'dil': ('edi', 0), 'bpl': ('ebp', 0), 'r8b': ('r8d', 0),
+}
 _BINARY = {'add': add, 'sub': sub, 'and': and_, 'or': or_, 'xor': xor}
 _RELATIONS: dict[str, tuple[Callable[[int, int], bool], bool]] = {
     'e': (eq, False), 'ne': (ne, False), 'l': (lt, True), 'le': (le, True),
@@ -308,7 +315,12 @@ class _Machine:
             case op, [dst, src] if op in _BINARY:
                 bits = _width(dst)
                 self._write(dst, _BINARY[op](self._read(dst, bits), self._read(src, bits)))
-                self.condition = None  # Other flags are outside the supported CMP model.
+                if op in ('and', 'or', 'xor'):
+                    # Logical ops clear CF and OF, so the flags equal CMP dst,0 for every
+                    # modeled condition; keep them so a following cmov/branch can read ZF/SF.
+                    self.condition = self._read(dst, bits), 0, bits
+                else:
+                    self.condition = None  # ADD/SUB leave CF/OF outside the CMP model.
             case ('shr' | 'sar' | 'shl'), [dst, count]:
                 bits = _width(dst)
                 value = self._read(dst, bits)
@@ -338,8 +350,13 @@ class _Machine:
                 bits = _width(dst)
                 self._write(dst, self._read(src, bits) * self._read(imm, bits))
                 self.condition = None
-            case 'nop', []:
-                pass
+            case 'movzx', [dst, src] if dst in _REGS and src in _MOVZX_SRC:
+                alias, shift = _MOVZX_SRC[src]
+                self._write(dst, (self._read_reg(alias) >> shift) & 0xFF)
+            case ('nop' | 'data16' | 'cs'), _:
+                pass  # Alignment padding and long-NOP encodings have no effect.
+            case 'xchg', [left, right] if left == right:
+                pass  # xchg reg,reg (e.g. xchg ax,ax) is a two-byte NOP.
             case _:
                 raise _Unsupported
 

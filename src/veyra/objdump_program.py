@@ -208,7 +208,8 @@ class _PrefixMachine(_Machine):
             if self._depends_on_opaque(args[0]):
                 self.condition = None
                 return
-        elif op not in ('mov', 'lea', 'movsxd', 'nop', 'push', 'pop') and not op.startswith('cmov'):
+        elif op not in ('mov', 'lea', 'movsxd', 'movzx', 'nop', 'push', 'pop',
+                        'data16', 'cs', 'xchg') and not op.startswith('cmov'):
             self.flag_return_source = None
         if self.opaque and op == 'and' and len(args) == 2 and args[0] in _REGS:
             dst, src = args

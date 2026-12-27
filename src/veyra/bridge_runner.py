@@ -32,7 +32,7 @@ from .bridge_prefix import (
 from .bridge_verify import score_case
 from .curriculum import _trace as _trace_arithmetic
 from .llm import _MAX_REQUEST_BYTES, ModelConfig, ModelError, _decode_json, _response_body
-from .objdump_program import trace_function_returns
+from .objdump_program import trace_function_prefix, trace_function_returns
 
 MODES = ('raw', 'pseudocode', 'cards', 'combined', 'intermediate', 'missing', 'static', 'rules')
 _CALLER_ARITHMETIC_MODE = 'caller-arithmetic'
@@ -148,11 +148,26 @@ def _json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=True, separators=(',', ':'), allow_nan=False)
 
 
+_STAGE_LEDGER = 'the output pointer enters RDX'
+
+
+def _stage_output_words(task: Task) -> int:
+    """Size the write-only RDX ledger the stage ABI uses to record helper returns."""
+    if not any(item.kind == 'card' and item.id == 'layout' and _STAGE_LEDGER in item.text
+               for item in task.evidence):
+        return 0
+    return sum(1 for slot in task.slots if slot.kind == 'helper_return')
+
+
 def _trace(task: Task) -> list[dict] | None:
     if task.track == 'synthetic' or task.architecture != 'x86-64' or not task.disassembly:
         return None
+    listing = objdump_listing(task.disassembly, task.entry)
     try:
-        return trace_function_returns(objdump_listing(task.disassembly, task.entry), task.inputs)
+        words = _stage_output_words(task)
+        if words:
+            return trace_function_prefix(listing, task.inputs, output_words=words)
+        return trace_function_returns(listing, task.inputs)
     except ValueError:
         return None  # Listing outside this bounded text interpreter's dialect.
 
@@ -685,6 +700,21 @@ def _function_ids(task: Task, function: str | None) -> list[str]:
             if item.id == label or item.id.startswith(label + '.')]
 
 
+_RETURN_OF = re.compile(r'return of (\w+)')
+
+
+def _slot_symbol(slot: Slot) -> str:
+    """Resolve a slot to the callee symbol a trace records it under: a stage/stub alias
+    when one applies, else the function the slot description names ("... return of <fn>."),
+    else the slot id itself."""
+    if slot.id in STAGE_SYMBOLS:
+        return STAGE_SYMBOLS[slot.id]
+    if slot.id in STUB_SYMBOLS:
+        return STUB_SYMBOLS[slot.id]
+    match = _RETURN_OF.search(slot.description or '')
+    return match.group(1) if match else slot.id
+
+
 def _static_answer(task: Task, trace: list[dict] | None) -> Answer | None:
     if task.track == 'synthetic':
         return _synthetic_answer(task)
@@ -712,7 +742,7 @@ def _static_answer(task: Task, trace: list[dict] | None) -> Answer | None:
                    == 'direct callee body is unavailable')
         for slot in task.slots:
             value, citations = None, []
-            symbol = STAGE_SYMBOLS.get(slot.id, STUB_SYMBOLS.get(slot.id, slot.id))
+            symbol = _slot_symbol(slot)
             if slot.kind == 'outcome' and slot.id == 'result' and path['result'] is not None:
                 value = path['result']
                 citations = list(dict.fromkeys(executed))
