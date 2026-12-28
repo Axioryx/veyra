@@ -55,6 +55,8 @@ from .curriculum_route_archive import validate_archive as validate_route_archive
 from .curriculum_route_bench import freeze as freeze_route
 from .curriculum_route_bench import run as run_route
 from .curriculum_route_bench import score as score_route
+from .curriculum_v10_archive import build_archive as build_v10_archive
+from .curriculum_v10_archive import validate_archive as validate_v10_archive
 from .disassembly_bench import freeze_disassembly, run_disassembly_benchmark
 from .disassembly_report import ReviewMode, build_disassembly_report, render_disassembly_report
 from .hybrid_bench import freeze_hybrid
@@ -338,6 +340,20 @@ def build_curriculum_route(output: Path, benchmark: Annotated[Path, typer.Option
 def validate_curriculum_route(archive: Path, benchmark: Annotated[Path, typer.Option()]):
     """Resolve V9 routes (audit work stripped) to V6 labels and compare the uploaded archive."""
     emit(validate_route_archive(benchmark, archive))
+
+
+@datasets.command('build-curriculum-v10')
+@guard
+def build_curriculum_v10(output: Path, benchmark: Annotated[Path, typer.Option()]):
+    """Build the V10 ZIP: V9 routing with `missing` down-sampled in the trained splits."""
+    emit(build_v10_archive(benchmark, output))
+
+
+@train.command('validate-curriculum-v10')
+@guard
+def validate_curriculum_v10(archive: Path, benchmark: Annotated[Path, typer.Option()]):
+    """Recompute the rebalanced V10 labels and compare the uploaded archive."""
+    emit(validate_v10_archive(benchmark, archive))
 
 
 @datasets.command('build-hybrid')

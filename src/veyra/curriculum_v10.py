@@ -15,9 +15,12 @@ unknowns, so V9 is roughly twice over-weighted toward abstention -- enough to te
 ``mode:unknown`` as the default, which then fires on every determinable slot.
 
 V10 keeps V9's design unchanged -- same symbolic routing, same verifier owning the
-numbers, ``null`` still reserved for a real cited gap -- and changes only the mix: it
-subsamples the ``missing`` category to :data:`MISSING_KEEP` of its rows while keeping all
-``calls`` rows, pulling the route null share down toward the ~20% the holdout expects.
+numbers, ``null`` still reserved for a real cited gap -- and changes only the mix in the
+*trained* splits: it subsamples the ``missing`` category to :data:`MISSING_KEEP` of its
+rows while keeping all ``calls`` rows, pulling the route null share down toward the ~20%
+the holdout expects. The ``benchmark`` split is evaluation data and is left byte-identical
+to V9's, so V10 reuses V9's frozen benchmark and its freeze/run/score module unchanged and
+adds only a training archive.
 
 This is a row-subsampling change, not a question change. :func:`generate` walks the exact
 same V6 category/RNG stream as V6/V8/V9 and advances ``seen`` on every task, so the
@@ -51,22 +54,28 @@ from .curriculum_route import (
     resolve_calls,
     v6_answer,
 )
+from .curriculum_route import generate as _generate_v9
 
 VERSION = 10
 
-# Fraction of each family's ``missing`` rows to emit. The rest are still walked (so the
-# question/RNG stream is byte-identical to V6/V8/V9) but not trained on. 0.3 lands the
-# route null share near the ~20% the holdout composition expects; see
+# Fraction of each family's ``missing`` rows to emit in the trained splits. The rest are
+# still walked (so the question/RNG stream is byte-identical to V6/V8/V9) but not trained
+# on. 0.3 lands the route null share near the ~20% the holdout composition expects; see
 # ``tests/test_curriculum_v10.py`` for the measured value.
 MISSING_KEEP = 0.3
+
+# The rebalance is a *training*-distribution fix, so it applies only to the splits the model
+# learns from. The ``benchmark`` split is evaluation data and stays byte-identical to V9's,
+# so V10 reuses V9's frozen benchmark and its whole freeze/run/score bench module unchanged.
+_REBALANCED_SPLITS = ('train', 'validation')
 
 __all__ = ['MISSING_KEEP', 'MODEL', 'ROUTED', 'VERSION', 'describe', 'generate',
            'resolve_calls', 'v6_answer']
 
 
-def _keep(category: str, j: int, size: int) -> bool:
-    """Whether to emit row ``j`` of ``size`` for ``category`` (down-samples ``missing``)."""
-    if category != 'missing':
+def _keep(split: str, category: str, j: int, size: int) -> bool:
+    """Whether to emit row ``j`` of ``size`` (down-samples ``missing`` in trained splits)."""
+    if category != 'missing' or split not in _REBALANCED_SPLITS:
         return True
     return j < ceil(MISSING_KEEP * size)
 
@@ -77,8 +86,11 @@ def generate(split: str, seen: set[str]) -> list[dict]:
     Mirrors :func:`veyra.curriculum_route.generate` exactly -- same family order, same
     ``Random('veyra-6/...')`` stream, same ``seen`` advance on every task -- and differs
     only in gating the ``missing`` rows through :func:`_keep`, so the emitted rows are a
-    strict subset of V9's and the questions remain the frozen V6 tasks.
+    strict subset of V9's and the questions remain the frozen V6 tasks. A non-rebalanced
+    split (the evaluation ``benchmark``) is delegated to V9 so it stays byte-identical.
     """
+    if split not in _REBALANCED_SPLITS:
+        return _generate_v9(split, seen)
     start, count, per_family = SPLITS[split]
     rows = []
     for number, family in enumerate(_FAMILIES[start:start + count]):
@@ -97,7 +109,7 @@ def generate(split: str, seen: set[str]) -> list[dict]:
                 else:
                     raise ValueError('Cannot generate a unique curriculum task.')
                 seen.add(key)
-                if category not in MODEL or not _keep(category, j, size):
+                if category not in MODEL or not _keep(split, category, j, size):
                     continue
                 target = _target(category, question, answer)
                 rows.append({'family': family.name, 'category': category, 'messages': [

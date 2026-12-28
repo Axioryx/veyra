@@ -9,8 +9,10 @@ from collections import Counter
 
 from veyra.curriculum_route import MODEL
 from veyra.curriculum_route import generate as generate_v9
+from veyra.curriculum_route_bench import freeze
 from veyra.curriculum_v10 import ROUTED, VERSION, describe, v6_answer
 from veyra.curriculum_v10 import generate as generate_v10
+from veyra.curriculum_v10_archive import build_archive, validate_archive
 
 
 def _route_null_share(rows):
@@ -27,9 +29,9 @@ def _route_null_share(rows):
     return null, routed
 
 
-def test_v10_route_null_share_is_rebalanced_toward_the_holdout_target():
+def test_v10_route_null_share_is_rebalanced_in_the_trained_splits():
     """The whole point of V10: route abstain slots drop from V9's ~42% to ~20%."""
-    for split in ('train', 'validation', 'benchmark'):
+    for split in ('train', 'validation'):
         n9, r9 = _route_null_share(generate_v9(split, set()))
         n10, r10 = _route_null_share(generate_v10(split, set()))
         share9 = n9 / (n9 + r9)
@@ -38,6 +40,11 @@ def test_v10_route_null_share_is_rebalanced_toward_the_holdout_target():
         # HOLDOUT.md targets ~20% genuine-gap unknowns; land in a band around it.
         assert 0.15 <= share10 <= 0.24, (split, share10)
         assert share10 < share9
+
+
+def test_v10_benchmark_split_is_byte_identical_to_v9():
+    """The rebalance is training-only; the evaluation benchmark must not change."""
+    assert generate_v10('benchmark', set()) == generate_v9('benchmark', set())
 
 
 def test_v10_keeps_all_calls_and_audit_but_fewer_missing_than_v9():
@@ -74,6 +81,24 @@ def test_v10_targets_reduce_to_v6_answers():
             # The resolved V6 answer must match what V9 already asserted for this task.
             assert resolved == v6_answer(row['category'], json.loads(question),
                                          v9[question][1])
+
+
+def test_v10_archive_native_checked_reproducible_and_down_sampled(tmp_path):
+    """Build/validate round-trips, is x86-checked, and carries the rebalanced row counts."""
+    bench = tmp_path / 'v9bench'
+    freeze(bench)  # V10 reuses V9's frozen benchmark unchanged.
+    archive = tmp_path / 'v10.zip'
+    manifest = build_archive(bench, archive)
+    assert manifest == validate_archive(bench, archive)  # deterministic, native-checked
+    assert manifest['version'] == 10
+    assert manifest['routed'] == ['calls', 'missing']
+    # Trained splits: all calls/audit kept, missing down-sampled to 30% -> 18 rows/family.
+    assert manifest['train']['rows'] == 1800  # vs V9's 2500
+    assert manifest['train']['categories'] == {'audit': 500, 'calls': 1000, 'missing': 300}
+    assert manifest['validation']['rows'] == 180  # vs V9's 250
+    val = set(manifest['validation']['families'])
+    train = set(manifest['train']['families'])
+    assert val.isdisjoint(train)  # family partition preserved
 
 
 def test_v10_is_deterministic_and_self_describes():
