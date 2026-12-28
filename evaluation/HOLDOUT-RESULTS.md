@@ -104,12 +104,51 @@ cited gaps. Change only the **target balance**:
    frozen slice on the calibration metric; it must beat v7's abstention precision (0.806) and
    over-abstention rate (0.150) without reintroducing v7's overclaiming.
 
-This is off-machine work (Kaggle QLoRA; no training runs locally). The v10 data generator and a
-test pinning the ~20% null share are implemented
-([`curriculum_v10.py`](../src/veyra/curriculum_v10.py)); the bench/archive/CLI packaging is added
-when the retrain is actually run. The behavioural claim (lower null share → less over-abstention)
+This is off-machine work (Kaggle QLoRA; no training runs locally). The v10 data generator, its
+tests, and the archive/CLI packaging are implemented
+([`curriculum_v10.py`](../src/veyra/curriculum_v10.py),
+[`curriculum_v10_archive.py`](../src/veyra/curriculum_v10_archive.py)); the frozen upload archive
+is built (see hand-off below). The behavioural claim (lower null share → less over-abstention)
 stays a **hypothesis until that retrain scores against this holdout**. The intact arithmetic wall
 (≤5/565 every adapter) is expected and unchanged — it stays the verifier's job.
+
+## Retrain hand-off (v10 archive)
+
+The frozen upload artifact is `data/v10/veyra_curriculum_v10_inputs.zip` (git-ignored, 135,483
+bytes). It holds only the two model-trained splits (`train.jsonl`, `validation.jsonl`). It is
+byte-reproducible — the same bytes come from the CLI and from a direct `build_archive()` call — and
+every row is checked against the pure-Python x86 interpreter at build time.
+
+Archive manifest SHA-256 (the two splits that ship in the ZIP):
+
+| split | rows | categories | SHA-256 |
+| --- | ---: | --- | --- |
+| train | 1800 | calls 1000 / audit 500 / **missing 300** | `acc5b68eb5a0bf01…` |
+| validation | 180 | calls 100 / audit 50 / **missing 30** | `dbb3a9c0f28a293c…` |
+
+The benchmark is **not** in the ZIP; it is the external frozen v9 slice
+(`data/v9/curriculum-route`, manifest `reference_sha256 d6a736aa…`), reused byte-identically so v10
+is evaluated on the **same** 72-task holdout. The archive manifest records
+`excluded_challenge 62224c90…`, the digest of that benchmark's families, held out of training as
+the contamination control.
+
+`missing` is 300/1800 of train here vs 500/2500 in v9, which is the whole of the rebalance; it
+lands the route null share at ~18% (vs v9's 41.7%). Train/validation families are disjoint (100 /
+10).
+
+Reproduce the archive and score a retrained adapter:
+
+1. **Build** (local, deterministic — reuses the existing frozen v9 benchmark as the anchor):
+   `veyra dataset build-curriculum-v10 data/v10/veyra_curriculum_v10_inputs.zip --benchmark data/v9/curriculum-route`
+2. **Validate** the archive round-trips (recomputes and compares the SHAs above):
+   `veyra train validate-curriculum-v10 data/v10/veyra_curriculum_v10_inputs.zip --benchmark data/v9/curriculum-route`
+3. **Retrain off-machine**: upload the ZIP to the Kaggle QLoRA job, train the v10 adapter from the
+   same Qwen3.5-4B base (rev `851bf6e8`), export the adapter GGUF.
+4. **Score once** on this frozen holdout in `combined` blind mode via the bundled Radeon Vulkan
+   `llama-server`, writing `reports/phase4-holdout/veyra-v10-combined-blind.json`, then recompute
+   the calibration table with `veyra.bridge_runner._calibration`. The gate is unchanged: beat v7's
+   abstention precision (0.806) and over-abstention rate (0.150) without reintroducing v7's
+   overclaiming. The intact arithmetic wall (≤5/565) is expected and not scored as a failure.
 
 ## Status
 
