@@ -66,40 +66,50 @@ every slot is fully determined and the model should commit every one:
 v8/v9 abstained on essentially *every* intact slot. v8 (CoT head) and v9 (routing head) produced
 the **same** collapse to three decimals, so the cause is shared across heads, not architectural.
 
-Mechanism: v8/v9 come from the process-supervised curriculum
-([`curriculum_cot.py`](../src/veyra/curriculum_cot.py)), which adds a `work` trace that spells out
-the multi-step arithmetic *before* the answer, with `null` as the legal value for a missing or
-null-input body. SFT on that data exposed the model to exactly the arithmetic it cannot perform
-and handed it `null` as an always-available escape. It generalized the escape to every slot whose
-value needs computation — i.e. every intact slot. v7, trained without the exposed `work` trace,
-instead confabulated values (hence v7's overclaiming, and its far lower over-abstention).
+What the model actually emits (v9, intact tasks): valid version-1 bridge JSON, status `ok`, no
+parse failure — every slot marked `"value":null, "mode":"unknown"` with plausible citations
+attached and `gap:null`. So the over-abstention is **behavioural, not a format artifact**: the
+model learned to default to `mode:unknown` on fully-determined slots.
 
-So the two post-v7 failure modes are the two halves of the same arithmetic wall: forced to emit a
-value it cannot compute, a model either guesses (v7: overclaim) or refuses (v8/v9: over-abstain).
-Neither is the model doing its real job.
+An earlier theory — that v8's CoT `work` trace handed the model `null` as an escape from
+arithmetic it cannot do — is insufficient on its own. **v9 removed the numeric work trace entirely
+and already defers the value to the verifier** ([`curriculum_route.py`](../src/veyra/curriculum_route.py):
+"Do not compute return values... emit only the route"), yet it collapsed identically. Deferring
+the value is therefore *not* the missing piece; v9 already does it.
 
-## Retrain spec (next curriculum)
+The measured cause is the **training-target balance**. In v9's `train` split the symbolic route
+slots are **41.7% `null` (abstain) vs 58.3% routed (commit)**: `calls` tasks are 0% null, but
+`missing` tasks are 83% null because hiding one body nulls it *and* null propagates to every
+downstream body (~2.5 null slots per missing task), and `missing` is half the chained-call
+training. HOLDOUT.md's own composition target is only **~20% genuine-gap unknowns**. So v9's
+training is roughly twice over-weighted toward abstention — enough to teach `mode:unknown` as the
+default, which then fires on every intact slot. v7, trained on a different (hybrid) curriculum,
+did not carry this abstain prior, so it confabulated instead (overclaim, low over-abstention).
 
-The fix is not a weight tweak; it is removing the forced choice. The curriculum currently trains
-the model to **emit the computed value**, which the 4B cannot do, forcing guess-or-refuse. The
-next curriculum should separate the two jobs:
+## Retrain spec (next curriculum, v10)
 
-1. **Target determinability, not the integer.** For a determinable slot the assistant target
-   should assert "determined by `<cited evidence>`, value deferred to the verifier" rather than the
-   literal computed number. The model is scored on recognizing the slot is determinable and citing
-   the dependency, not on the arithmetic the verifier owns.
-2. **Do not expose uncomputable arithmetic with `null` as the escape.** The CoT `work` trace is
-   the direct cause of the v8/v9 collapse. Either drop the numeric `work` trace, or make it a
-   dependency/provenance trace (which evidence determines the slot) instead of a value trace.
-3. **Keep `null` for genuine gaps only.** `null` must stay tied to a named, cited gap (the
-   `missing` category and null-input bodies). The failure to prevent is `null` leaking onto
-   determinable slots — the intact over-abstention measured above.
-4. **Re-check on this same holdout after retrain.** Any candidate is scored once against this
+Keep v9's design — symbolic routing, value deferred to the verifier, `null` only for genuine,
+cited gaps. Change only the **target balance**:
+
+1. **Rebalance the model-trained mix so committed targets dominate ~4:1.** Down-weight the
+   `missing` category (keep ~30% of its rows) while keeping all `calls` rows, bringing the route
+   null share from 41.7% to **~18%** (measured), matching HOLDOUT.md's ~20% genuine-gap
+   composition. This is a
+   row-subsampling change, not a question change: the frozen V6/V8/V9 question stream and every
+   target's exact V6 reconstruction are preserved (no fabrication, no new tasks).
+2. **Keep enough abstain signal for precision.** ~20% cited-gap unknowns is still enough to teach
+   abstention on real gaps; the goal is to stop `null` leaking onto determinable slots, not to
+   remove abstention.
+3. **Re-check on this same holdout after retrain.** Any candidate is scored once against this
    frozen slice on the calibration metric; it must beat v7's abstention precision (0.806) and
    over-abstention rate (0.150) without reintroducing v7's overclaiming.
 
-This is off-machine work (Kaggle QLoRA; no training runs locally). The intact arithmetic wall
-(0/565 every adapter) is expected and unchanged — it stays the verifier's job.
+This is off-machine work (Kaggle QLoRA; no training runs locally). The v10 data generator and a
+test pinning the ~20% null share are implemented
+([`curriculum_v10.py`](../src/veyra/curriculum_v10.py)); the bench/archive/CLI packaging is added
+when the retrain is actually run. The behavioural claim (lower null share → less over-abstention)
+stays a **hypothesis until that retrain scores against this holdout**. The intact arithmetic wall
+(≤5/565 every adapter) is expected and unchanged — it stays the verifier's job.
 
 ## Status
 
