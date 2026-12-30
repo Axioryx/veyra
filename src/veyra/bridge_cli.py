@@ -46,6 +46,55 @@ def freeze_holdout(output: Path):
     emit(build(output))
 
 
+_HOLDOUT_SLICE = Path('data/phase4-holdout-slice')
+
+
+@app.command('holdout-review-packets')
+@guard
+def holdout_review_packets(output: Path, suite: Path = _HOLDOUT_SLICE):
+    """Write human-readable reviewer packets (Markdown) for a frozen holdout."""
+    from .holdout_review import build_packets, render_packets_markdown
+
+    if output.exists() or output.is_symlink():
+        raise FileExistsError(output)
+    result = build_packets(suite)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with output.open('xb') as handle:
+        handle.write(render_packets_markdown(result).encode() + b'\n')
+    emit({'protocol': result['protocol'], 'challenge': result['challenge'],
+          'task_count': result['task_count'], 'mechanical_qa': result['mechanical_qa'],
+          'packets': output.as_posix()})
+
+
+@app.command('holdout-review-template')
+@guard
+def holdout_review_template(output: Path, suite: Path = _HOLDOUT_SLICE):
+    """Write a blank sign-off a reviewer fills in, pinned to the live freeze."""
+    from .holdout_review import signoff_template
+
+    write_new_json(output, signoff_template(suite))
+
+
+@app.command('holdout-review-verify')
+@guard
+def holdout_review_verify(signoff: Path, suite: Path = _HOLDOUT_SLICE):
+    """Validate a completed sign-off against the frozen holdout; accept or reject."""
+    from .holdout_review import SignOff, validate_signoff
+
+    record = SignOff.model_validate_json(read_bytes(signoff))
+    emit(validate_signoff(suite, record))
+
+
+@app.command('holdout-review-bind')
+@guard
+def holdout_review_bind(signoff: Path, suite: Path = _HOLDOUT_SLICE):
+    """Bind an accepted sign-off into the frozen holdout as review.json."""
+    from .holdout_review import SignOff, bind_signoff
+
+    record = SignOff.model_validate_json(read_bytes(signoff))
+    emit(bind_signoff(suite, record))
+
+
 @app.command('mixed-examples')
 @guard
 def mixed_examples(output: Path):

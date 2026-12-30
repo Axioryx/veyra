@@ -102,6 +102,42 @@ Cannot be proven, only defended. Layered:
   that). A second scoring of the same frozen set against the same adapter is the only rerun
   allowed, and only to reproduce a number.
 
+### Reviewer workflow (tooling — `src/veyra/holdout_review.py`, built 2026-12-30)
+
+The tooling makes the frozen set *review-ready*; it does not substitute for the reviewer. A
+model cannot do this review, and the task author cannot self-certify it. All four commands are
+read-only against the freeze except `bind`, which only appends a `review.json` sidecar (not part
+of the freeze challenge).
+
+1. **Export packets.** `python -m veyra.bridge_cli holdout-review-packets packets.md` renders one packet per
+   task: the full visible evidence, disassembly, slots, citations, the withheld-body list, the
+   reference claims, native-artifact digests, and the four yes/no checks. Each packet carries a
+   deterministic `packet_digest` over its content, so the reviewer and the validator see the same
+   bytes. The command also prints the mechanical-QA summary.
+2. **Mechanical QA (author side, not review).** The export runs structural pre-checks: every
+   citation resolves to a visible evidence id; every `unknown` claim is `null` with a `gap` that
+   names a real withheld body; `known`/`inferred` claims carry a value and no gap; no withheld
+   body leaks instruction lines into the disassembly; every reference still scores exact. A
+   `FLAGGED` task has an author-side defect to fix before a human reviews it. **Clean QA means the
+   set is well-formed, not that the keys or gap judgements are correct** — that is the reviewer's
+   call.
+3. **Capture the sign-off.** `python -m veyra.bridge_cli holdout-review-template signoff.json` emits a blank
+   sign-off pinned to the live freeze `challenge`, pre-filled with every task id and its
+   `packet_digest`. The reviewer records, per task, the four checks (key correct, body
+   unrecoverable, gap label correct, citations sufficient) plus a note, and attests
+   `independent: true` with their relationship to the author and the base-model revision the
+   "unseen" claim is scoped to.
+4. **Validate and bind.** `python -m veyra.bridge_cli holdout-review-verify signoff.json` accepts only when the
+   challenge still matches (else `stale: re-review`), independence is attested, every task is
+   covered, each `packet_digest` still matches a fresh build, and all four checks pass on every
+   task. `python -m veyra.bridge_cli holdout-review-bind signoff.json` then writes `review.json` into the frozen
+   directory (refusing to overwrite an existing one), binding the sign-off to the immutable
+   challenge. A sign-off against a superseded freeze is rejected, so a re-freeze forces re-review.
+
+This closes build-plan item 2 as *review-readiness*. The independent-review **gap stays open**
+until a second human who is not the author completes and binds a sign-off; the current 72-task
+slice has clean mechanical QA but no such sign-off.
+
 ## Gate (adapt BRIDGE.md checkpoint rules to blind)
 
 Accept a model only if **all** hold on the sealed set:
@@ -131,7 +167,9 @@ scoring, `bridge_checkpoint.py` gate checker, compiled-example tooling.
 Genuinely new work:
 1. Compiled benign corpus with provenance/licence manifest and the withheld-body selection that
    guarantees a verifier-abstains core (extend `bridge_compiled_examples.py` / `bridge_lab.py`).
-2. Reviewer workflow + sign-off record bound into `freeze.json`.
+2. Reviewer workflow + sign-off record bound to the freeze challenge (`review.json` sidecar).
+   **Built 2026-12-30** — see "Reviewer workflow (tooling)" above; the review itself still
+   needs an independent human.
 3. A blind-gate report that foregrounds the verifier-abstains metric (extend
    `bridge_checkpoint.py` output), separating it from any assisted/repair mode.
 4. Contamination manifest (source provenance, transforms, base-model digest).
